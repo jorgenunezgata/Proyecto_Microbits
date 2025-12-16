@@ -1,0 +1,238 @@
+==============================================================================
+DOCUMENTACIÓN TÉCNICA: PROTOCOLO DE COMUNICACIÓN MICRO:BIT (RED MESH)
+==============================================================================
+
+1. INSTALACIÓN EN TU CÓDIGO
+------------------------------------------------------------------------------
+Para usar este protocolo, debes COPIAR Y PEGAR el bloque de código "MÓDULO DE 
+COMUNICACIÓN" (ver al final de este documento) en la parte superior de tu 
+script 'main.py', justo debajo de los 'import'.
+
+El protocolo se encarga automáticamente de:
+  - Generar un ID único para tu Micro:bit.
+  - Gestionar el número de secuencia de los mensajes.
+  - Codificar y decodificar la información.
+  - Permitir mensajes largos (para secuencias de aceleración).
+
+------------------------------------------------------------------------------
+2. GUÍA DE FUNCIONES (API)
+------------------------------------------------------------------------------
+
+A) configurar_radio(grupo)
+   -----------------------
+   > Cuándo usarla: UNA sola vez, al principio de tu programa (antes del while True).
+   > Qué hace: 
+     1. Enciende la radio.
+     2. Asigna el ID único a tu placa (basado en hardware).
+     3. Configura el grupo de comunicación.
+     4. Habilita mensajes largos (length=251) para enviar secuencias de datos.
+   > Ejemplo: 
+     configurar_radio(grupo=7)
+
+B) enviar_mensaje(tipo, lista_datos)
+   ---------------------------------
+   > Cuándo usarla: Cada vez que quieras mandar información a la red.
+   > Parámetros:
+     - tipo (int): El número del tipo de mensaje (3 al 8).
+     - lista_datos (list): Una lista con los datos a enviar [dato1, dato2...].
+   > Qué hace: Empaqueta tu ID, el número de secuencia y tus datos, y lo envía.
+   > Ejemplo (Enviar Tipo 3): 
+     enviar_mensaje(3, [MI_ID_PROPIO])
+   > Ejemplo (Enviar Tipo 5 con secuencia): 
+     enviar_mensaje(5, [MI_ID_PROPIO, 100, 200, -500, ...])
+
+C) recibir_mensaje()
+   -----------------
+   > Cuándo usarla: Dentro de tu bucle 'while True' para ver si hay novedades.
+   > Qué devuelve: 
+     - Si hay mensaje: Devuelve un OBJETO 'Mensaje'.
+     - Si no hay nada: Devuelve 'None'.
+   > Ejemplo:
+     msg = recibir_mensaje()
+     if msg:
+         # Procesar mensaje...
+
+------------------------------------------------------------------------------
+3. EL OBJETO 'Mensaje' Y SUS ATRIBUTOS
+------------------------------------------------------------------------------
+Cuando recibes un mensaje (msg), NO necesitas descifrar listas manuales.
+El objeto 'msg' ya tiene la información ordenada en propiedades.
+
+Propiedades Comunes (Siempre existen):
+  * msg.tipo       -> (int) Tipo de mensaje (3, 8, etc.)
+  * msg.id_origen  -> (int) ID hardware de quien lo envió.
+  * msg.secuencia  -> (int) Número de mensaje (para evitar duplicados).
+
+Propiedades Específicas (Dependen del Tipo, ver sección 4):
+  * msg.id_mp         -> ID del Microbit Pedido.
+  * msg.id_mme        -> ID del Microbit Mesa.
+  * msg.id_mc         -> ID del Microbit Camarero.
+  * msg.aceleraciones -> Lista [] con datos de sensores (X, Y, Z...).
+
+------------------------------------------------------------------------------
+4. TABLA DE TIPOS DE MENSAJE
+------------------------------------------------------------------------------
+Usa esta tabla para saber qué datos enviar y qué atributos leer al recibir.
+
+TIPO 3: "QUIERO ASOCIARME"
+   - Origen: Microbit Pedido (MP)
+   - Significado: El MP se acaba de encender.
+   - Datos a ENVIAR: [ID_MP]
+   - Atributos al RECIBIR: msg.id_mp
+
+TIPO 4: "ACELERACIÓN MME" (Mesa)
+   - Origen: Microbit Mesa (MMe)
+   - Significado: La mesa detecta vibración y envía sus datos.
+   - Datos a ENVIAR: [ID_MMe, ID_MP, x1, y1, z1, x2, y2, z2...]
+   - Atributos al RECIBIR: 
+       msg.id_mme
+       msg.id_mp
+       msg.aceleraciones (Lista con la secuencia)
+
+TIPO 5: "ACELERACIÓN MP" (Pedido)
+   - Origen: Microbit Pedido (MP)
+   - Significado: El pedido detecta vibración (golpe) y envía datos.
+   - Datos a ENVIAR: [ID_MP, x1, y1, z1, x2, y2, z2...]
+   - Atributos al RECIBIR: 
+       msg.id_mp
+       msg.aceleraciones (Lista con la secuencia)
+
+TIPO 6: "CONFIRMACIÓN ASOCIACIÓN" (MP MME)
+   - Origen: Mostrador (MMo)
+   - Significado: Se confirma que el MP y la MMe son pareja.
+   - Datos a ENVIAR: [ID_MP]
+   - Atributos al RECIBIR: msg.id_mp
+
+TIPO 7: "RECOGER PEDIDO"
+   - Origen: Mostrador (MMo)
+   - Significado: Aviso al camarero para que recoja comida.
+   - Datos a ENVIAR: [ID_MC, ID_MP, ID_MMe]
+   - Atributos al RECIBIR: 
+       msg.id_mc  (Camarero destino)
+       msg.id_mp  (Pedido a recoger)
+       msg.id_mme (Mesa donde está)
+
+TIPO 8: "RECOGIDO"
+   - Origen: Microbit Pedido (MP)
+   - Significado: El MP se apaga/resetea en mostrador. Ciclo terminado.
+   - Datos a ENVIAR: [ID_MP]
+   - Atributos al RECIBIR: msg.id_mp
+
+==============================================================================
+5. CÓDIGO FUENTE DEL PROTOCOLO (COPIAR Y PEGAR EN TU SCRIPT)
+==============================================================================
+
+import radio
+import machine
+
+# ==============================================================================
+# MÓDULO DE COMUNICACIÓN - PROTOCOLO DEFINITIVO
+# ==============================================================================
+
+# Variables internas
+MI_ID_PROPIO = 0 
+_CONTADOR_SECUENCIA = 0
+
+def obtener_id_unico():
+    """Genera un ID único basado en el hardware del micro:bit."""
+    id_bytes = machine.unique_id()
+    val = int.from_bytes(id_bytes, "big") 
+    return val % 10000 
+
+class Mensaje:
+    """
+    Objeto inteligente que desempaqueta los datos según el TIPO de mensaje.
+    """
+    def __init__(self, tipo, id_origen, secuencia, info):
+        self.tipo = int(tipo)
+        self.id_origen = int(id_origen)
+        self.secuencia = int(secuencia)
+        
+        # Atributos inicializados a vacío
+        self.id_mp = None
+        self.id_mme = None
+        self.id_mc = None
+        self.aceleraciones = [] 
+        
+        # Lógica de asignación automática
+        try:
+            if self.tipo == 3: # QUIERO ASOCIARME
+                if len(info) >= 1: self.id_mp = info[0]
+                
+            elif self.tipo == 4: # ACELERACIÓN MME
+                if len(info) >= 2:
+                    self.id_mme = info[0]
+                    self.id_mp = info[1]
+                    self.aceleraciones = info[2:] # Resto es secuencia
+
+            elif self.tipo == 5: # ACELERACIÓN MP
+                if len(info) >= 1:
+                    self.id_mp = info[0]
+                    self.aceleraciones = info[1:] # Resto es secuencia
+
+            elif self.tipo == 6: # MP MME (Confirmación)
+                if len(info) >= 1: self.id_mp = info[0]
+                
+            elif self.tipo == 7: # RECOGER PEDIDO
+                if len(info) >= 3:
+                    self.id_mc = info[0]
+                    self.id_mp = info[1]
+                    self.id_mme = info[2]
+                    
+            elif self.tipo == 8: # RECOGIDO
+                if len(info) >= 1: self.id_mp = info[0]
+        except:
+            pass
+
+def configurar_radio(grupo=1):
+    """
+    Inicia la radio, configura ID y habilita mensajes largos (length=251).
+    """
+    global MI_ID_PROPIO
+    MI_ID_PROPIO = obtener_id_unico()
+    radio.on()
+    radio.config(group=grupo, length=251)
+
+def enviar_mensaje(tipo, lista_datos=[]):
+    """
+    Envía mensaje con formato: TIPO:ORIGEN:SECUENCIA:DATOS...
+    """
+    global _CONTADOR_SECUENCIA
+    _CONTADOR_SECUENCIA += 1
+    
+    datos_str = ""
+    if len(lista_datos) > 0:
+        datos_str = ":" + ":".join([str(x) for x in lista_datos])
+    
+    paquete = "{}:{}:{}{}".format(tipo, MI_ID_PROPIO, _CONTADOR_SECUENCIA, datos_str)
+    radio.send(paquete)
+
+def recibir_mensaje():
+    """
+    Decodifica mensajes entrantes y devuelve un objeto Mensaje o None.
+    """
+    paquete_raw = radio.receive()
+    
+    if paquete_raw:
+        try:
+            partes = paquete_raw.split(":")
+            if len(partes) < 3: return None
+            
+            tipo = int(partes[0])
+            origen = int(partes[1])
+            secuencia = int(partes[2])
+            
+            info = []
+            if len(partes) > 3:
+                for d in partes[3:]:
+                    try: info.append(int(d)) 
+                    except: info.append(d)   
+            
+            return Mensaje(tipo, origen, secuencia, info)
+        except:
+            return None
+    return None
+
+# ==============================================================================
+# FIN DEL MÓDULO
+# ==============================================================================
