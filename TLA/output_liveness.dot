@@ -1,0 +1,24 @@
+digraph DiskGraph {
+node [shape=box,style=rounded]
+nodesep=0.35;
+subgraph cluster_graph {
+color="white";
+"8651113313797437494.0" [style = filled] [label="/\\ msgType = \"none\"\n/\\ mmoState = \"esperando\"\n/\\ msgMp = \"ninguno\"\n/\\ mpState = \"desasociado\"
+#8651113313797437494.0#"]
+"8651113313797437494.0" -> "8651113313797437494.0" [label="[f]"];
+"8651113313797437494.0" [label="/\\ msgType = \"none\"\n/\\ mmoState = \"esperando\"\n/\\ msgMp = \"ninguno\"\n/\\ mpState = \"desasociado\"
+#8651113313797437494.0#"];
+"8651113313797437494.0" -> "1849849202404339021.0" [label="[t]"];
+"1849849202404339021.0" [label="/\\ msgType = \"DESASOCIADO\"\n/\\ mmoState = \"esperando\"\n/\\ msgMp = \"MP\"\n/\\ mpState = \"desasociado\"
+#1849849202404339021.0#"];
+"1849849202404339021.0" -> "-851923128829953824.0" [label="[t]"];
+"-851923128829953824.0" [label="/\\ msgType = \"MP_PEDIDO\"\n/\\ mmoState = \"hecho\"\n/\\ msgMp = \"MP\"\n/\\ mpState = \"desasociado\"
+#-851923128829953824.0#"];
+"1849849202404339021.0" -> "1849849202404339021.0" [label="[f]"];
+"1849849202404339021.0" [label="/\\ msgType = \"DESASOCIADO\"\n/\\ mmoState = \"esperando\"\n/\\ msgMp = \"MP\"\n/\\ mpState = \"desasociado\"
+#1849849202404339021.0#"];
+"-851923128829953824.0" -> "-851923128829953824.0" [label="[f]"];
+"-851923128829953824.0" [label="/\\ msgType = \"MP_PEDIDO\"\n/\\ mmoState = \"hecho\"\n/\\ msgMp = \"MP\"\n/\\ mpState = \"desasociado\"
+#-851923128829953824.0#"];
+}
+}
