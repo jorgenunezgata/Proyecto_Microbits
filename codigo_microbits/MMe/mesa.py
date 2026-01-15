@@ -117,7 +117,9 @@ def recibir_mensaje():
 # ==============================================================================
 
 
+# =========================
 # Config MMe (Mesa)
+# =========================
 GRUPO_RADIO = 7
 
 SAMPLE_MS = 80
@@ -142,15 +144,21 @@ def marcar_visto(msg):
         seen.pop(0)
 
 def capturar_aceleraciones():
-    # Solo eje Z para asegurar que el mensaje entra en length=251
+    # Igual que MP: solo Z y mostrando TARGET durante captura
     data = []
+    display.show(Image.TARGET)
     for _ in range(MAX_SAMPLES):
         data.append(accelerometer.get_z())
         sleep(SAMPLE_MS)
+    display.clear()
     return data
 
 def reenviar_si_mesh(msg):
-    # Reenvía solo tipos cortos para no congestionar
+    # Igual que MP/MMo: reenvío solo tipos cortos
+    # y NO reenvío mis propios mensajes
+    if msg.id_origen == MI_ID_PROPIO:
+        return
+
     if msg.tipo in (3, 6, 7, 8):
         enviar_mensaje(msg.tipo, _reconstruir_payload(msg))
 
@@ -165,47 +173,66 @@ def _reconstruir_payload(msg):
         return [msg.id_mp]
     return []
 
+
 def main():
     global last_assoc_ms
     configurar_radio(grupo=GRUPO_RADIO)
 
-    display.show(Image.SQUARE_SMALL)
-    sleep(300)
-    display.clear()
+    # UX alineado con MP/MMo
+    display.scroll("MME:" + str(MI_ID_PROPIO))
+    display.show(Image.TARGET)  # Idle "ready" como MMo :contentReference[oaicite:6]{index=6}
 
     while True:
+        # Debug: mostrar ID (igual que MP)
         if button_b.was_pressed():
-            display.scroll("OFF")
-            break
+            display.scroll(str(MI_ID_PROPIO))
+            display.show(Image.TARGET)
 
         msg = recibir_mensaje()
         if not msg:
-            sleep(10)
+            sleep(20)
             continue
 
         if ya_visto(msg):
             continue
         marcar_visto(msg)
 
-        if msg.tipo == 3 and msg.id_mp is not None:
-            now = running_time()
-            if now - last_assoc_ms < COOLDOWN_MS:
-                # opcional: reenviar tipo 3 para ayudar al mesh
-                reenviar_si_mesh(msg)
-                continue
-
-            last_assoc_ms = now
-            display.show(Image.TARGET)
-            vib = capturar_aceleraciones()
-            display.clear()
-
-            enviar_mensaje(4, [MI_ID_PROPIO, msg.id_mp] + vib)
-
-            # opcional: reenviar el tipo 3 (corto)
+        # Si no es para mí, ayudo como repetidor
+        # (MMe solo actúa realmente con Tipo 3)
+        if msg.tipo != 3:
             reenviar_si_mesh(msg)
             continue
 
+        # --- Caso clave: Tipo 3 (MP pide asociarse) ---
+        if msg.id_mp is None:
+            # si viene mal formado, lo reenvío igual para ayudar
+            reenviar_si_mesh(msg)
+            continue
+
+        now = running_time()
+        if now - last_assoc_ms < COOLDOWN_MS:
+            # evitar responder múltiple al mismo golpe
+            reenviar_si_mesh(msg)
+            continue
+
+        last_assoc_ms = now
+
+        # Captura vibraciones (alineado con MP)
+        vib = capturar_aceleraciones()
+
+        # Enviar Tipo 4: [ID_MMe, ID_MP, aceleraciones...]
+        enviar_mensaje(4, [MI_ID_PROPIO, msg.id_mp] + vib)
+
+        # Feedback visual breve y vuelta a idle
+        display.show("4")
+        sleep(250)
+        display.show(Image.TARGET)
+
+        # Opcional: reenviar el tipo 3 (corto) para ayudar al mesh
         reenviar_si_mesh(msg)
+
+        sleep(20)
+
 
 if __name__ == "__main__":
     main()
