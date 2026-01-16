@@ -236,6 +236,52 @@ def release_table():
 def order_ready():
     """
     Cocina marca pedido listo.
+    Requiere: order_number (int) e id_mc (int).
+    Backend busca la mesa del pedido y manda comando al MMo para emitir radio tipo 7:
+      [id_mc, id_mp, id_mme, order_number]
+    """
+    data = request.get_json(force=True)
+
+    if "order_number" not in data or "id_mc" not in data:
+        return jsonify({"error": "missing_fields", "required": ["order_number", "id_mc"]}), 400
+
+    order_number = int(data["order_number"])
+    id_mc = int(data["id_mc"])
+
+    if order_number not in orders:
+        return jsonify({"error": "order_not_found"}), 404
+
+    order = orders[order_number]
+    id_mp = order["id_mp"]
+
+    # encontrar mesa ocupada por ese MP
+    table = find_table_by_mp(id_mp)
+    if not table:
+        return jsonify({"error": "order_has_no_table_yet"}), 409
+
+    table_id = int(table["table_id"])
+    id_mme = int(table["id_mme"])
+
+    # ✅ comando extendido (incluye order_number)
+    cmd = f"CMD:SEND7:{id_mc}:{order_number}:{id_mme}"
+
+    serial_mgr.send_line(cmd)
+
+    order["status"] = "sent_to_waiter_device"
+    order["id_mc"] = id_mc
+
+    return jsonify({
+        "order_number": order_number,
+        "status": order["status"],
+        "id_mc": id_mc,
+        "id_mp": id_mp,
+        "id_mme": id_mme,
+        "table_id": table_id,
+        "radio_payload": {"type": 7, "id_mc": id_mc, "id_mp": id_mp, "id_mme": id_mme, "order_number": order_number}
+    })
+
+    """
+    Cocina marca pedido listo.
     Backend determina a qué mesa y qué MP corresponde y manda comando al MMo para emitir radio tipo 7 al MC.
     """
     data = request.get_json(force=True)

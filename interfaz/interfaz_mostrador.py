@@ -264,19 +264,36 @@ def main():
                         print("ERROR detectar:", e)
                         estado_texto.setText("Estado: error en detección")
 
-            # PEDIDO LISTO
+                        # PEDIDO LISTO
             elif click_en_rectangulo(click, boton_ready):
                 b_pedido = pedir_cadena(win, "Ingrese número de PEDIDO listo", estado_texto, solo_numeros=True)
-                if b_pedido:
-                    try:
-                        order_number = int(b_pedido)
-                        res = requests.post(API_BASE + "/orders/ready", json={"order_number": order_number}, timeout=3)
-                        # no hacemos raise_for_status porque puede devolver 202
-                        print("API pedido listo status:", res.status_code, res.text)
-                        estado_texto.setText(f"Estado: pedido listo enviado ({res.status_code})")
-                    except Exception as e:
-                        print("ERROR pedido listo:", e)
-                        estado_texto.setText("Estado: error pedido listo")
+                if not b_pedido:
+                    estado_texto.setText("Estado: pedido vacío")
+                else:
+                    b_mc = pedir_cadena(win, "Ingrese ID del CAMARERO (MC)", estado_texto, solo_numeros=True)
+                    if not b_mc:
+                        estado_texto.setText("Estado: id_mc vacío")
+                    else:
+                        try:
+                            order_number = int(b_pedido)
+                            id_mc = int(b_mc)
+
+                            res = requests.post(
+                                API_BASE + "/orders/ready",
+                                json={"order_number": order_number, "id_mc": id_mc},
+                                timeout=3
+                            )
+
+                            print("API pedido listo status:", res.status_code, res.text)
+                            if res.ok:
+                                estado_texto.setText(f"Estado: pedido {order_number} enviado a MC {id_mc}")
+                            else:
+                                estado_texto.setText(f"Estado: error pedido listo ({res.status_code})")
+
+                        except Exception as e:
+                            print("ERROR pedido listo:", e)
+                            estado_texto.setText("Estado: error pedido listo")
+
 
             # REFRESCAR
             elif click_en_rectangulo(click, boton_sync):
