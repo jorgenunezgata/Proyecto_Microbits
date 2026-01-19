@@ -7,347 +7,188 @@ import queue
 import json
 import serial
 
-# =========================
-# SerialManager: único dueño del COM
-# =========================
+# IMPORTAMOS EL CONTROLADOR DE BASE DE DATOS
+from state_controller import StateController
 
+# =========================
+# MOCK SERIAL (Igual que antes)
+# =========================
+class MockSerial:
+    def __init__(self):
+        self.is_open = True
+        self.in_waiting = 0
+    def close(self): self.is_open = False
+    def write(self, data):
+        print(f"\033[93m[MOCK RADIO TX] >> {data.decode().strip()}\033[0m")
+    def flush(self): pass
+    def readline(self):
+        time.sleep(0.1)
+        return None
+
+# =========================
+# SerialManager (Gestor del USB)
+# =========================
 class SerialManager:
     def __init__(self, port: str, baudrate: int, on_event):
         self.port = port
         self.baudrate = baudrate
         self.on_event = on_event
-
+        self.use_mock = (port == "MOCK")
         self._ser = None
         self._stop = threading.Event()
         self._out = queue.Queue()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._lock = threading.Lock()
 
-    def start(self):
-        self._thread.start()
-
-    def stop(self):
-        self._stop.set()
-        try:
-            if self._ser and self._ser.is_open:
-                self._ser.close()
-        except:
-            pass
-
-    def send_line(self, line: str):
+    def start(self): self._thread.start()
+    
+    def send_line(self, line: str): 
+        print(f"[SerialManager] Enviando comando: {line}") # Debug
         self._out.put(line)
 
     def _connect(self):
-        self._ser = serial.Serial(self.port, self.baudrate, timeout=0.2, write_timeout=0.2)
-        time.sleep(1.5)  # el microbit suele resetear al conectar
-        print(f"[SerialManager] Conectado a {self.port} @ {self.baudrate}")
+        if self.use_mock:
+            print(f"[SerialManager] MODO SIMULACIÓN ACTIVADO")
+            self._ser = MockSerial()
+            return
+        try:
+            self._ser = serial.Serial(self.port, self.baudrate, timeout=0.2)
+            time.sleep(1.5)
+            print(f"[SerialManager] Conectado a {self.port}")
+        except:
+            self._ser = None
 
     def _run(self):
         while not self._stop.is_set():
+            if self._ser is None:
+                self._connect()
+                time.sleep(2)
+                continue
+            
+            # TX (Enviar al Microbit)
             try:
-                if self._ser is None or not self._ser.is_open:
-                    self._connect()
-
-                # 1) TX: enviar comandos pendientes
-                try:
-                    line = self._out.get_nowait()
-                except queue.Empty:
-                    line = None
-
+                line = self._out.get_nowait()
                 if line:
-                    data = (line.strip() + "\n").encode("utf-8")
-                    with self._lock:
-                        self._ser.write(data)
-                        self._ser.flush()
-                    print("[SerialManager] TX >", line)
+                    with self._lock: self._ser.write((line + "\n").encode())
+            except queue.Empty: pass
 
-                # 2) RX: leer líneas del microbit
+            # RX (Recibir del Microbit)
+            try:
+                raw = None
                 with self._lock:
-                    raw = self._ser.readline()
-
+                    if self.use_mock: raw = self._ser.readline()
+                    elif self._ser.in_waiting: raw = self._ser.readline()
+                
                 if raw:
-                    txt = raw.decode("utf-8", errors="ignore").strip()
-                    if txt:
-                        print("[SerialManager] RX >", txt)
-                        if txt.startswith("{"):
-                            try:
-                                evt = json.loads(txt)
-                                self.on_event(evt)
-                            except Exception as e:
-                                print("[SerialManager] JSON inválido:", e)
-
-            except Exception as e:
-                print("[SerialManager] ERROR:", e)
-                try:
-                    if self._ser:
-                        self._ser.close()
-                except:
-                    pass
+                    txt = raw.decode(errors="ignore").strip()
+                    # Filtramos solo líneas que parecen JSON
+                    if txt.startswith("{"):
+                        try: self.on_event(json.loads(txt))
+                        except: pass
+            except:
                 self._ser = None
-                time.sleep(1)
-
+            time.sleep(0.05)
 
 # =========================
-# Backend Flask
+# CONFIGURACIÓN FLASK
 # =========================
-
 app = Flask(__name__)
 CORS(app)
 
-# --- Config ---
-MICROBIT_PORT = os.getenv("MICROBIT_PORT", "COM4")  # Windows: COM4
-MICROBIT_BAUD = int(os.getenv("MICROBIT_BAUD", "115200"))
-ID_MC_DEFAULT = int(os.getenv("ID_MC_DEFAULT", "1111"))
-CANT_MESAS = int(os.getenv("CANT_MESAS", "10"))
+# PUERTO FIJO (Cámbialo si usas otro)
+MICROBIT_PORT = os.getenv("MICROBIT_PORT", "/dev/ttyACM0") 
 
-# --- Estado en memoria (por ahora) ---
-tables = {}  # table_id -> {table_id, occupied, order_number, id_mp, id_mme}
-orders = {}  # order_number -> {order_number, id_mp, status}
+controller = StateController()
 
-def init_state():
-    for i in range(1, CANT_MESAS + 1):
-        tables[i] = {
-            "table_id": i,
-            "occupied": False,
-            "order_number": None,
-            "id_mp": None,
-            "id_mme": i,  # por simplicidad: id_mme = nro mesa
-        }
-
-init_state()
-
-# =========================
-# Helpers de dominio
-# =========================
-
-def find_table_by_mp(id_mp: int):
-    for t in tables.values():
-        if t["id_mp"] == id_mp and t["occupied"]:
-            return t
-    return None
-
-def apply_detect(id_mp: int, table_id: int):
-    """
-    Ocupa una mesa con un MP y, si existe, asigna el pedido asociado.
-    Es la misma lógica que /detect pero para uso interno.
-    """
-    if table_id not in tables:
-        print(f"[Backend] AUTO-DETECT ignorado: mesa inexistente table_id={table_id}")
-        return
-
-    # buscar si el MP tiene pedido
-    order_number = None
-    for o in orders.values():
-        if o["id_mp"] == id_mp:
-            order_number = o["order_number"]
-            break
-
-    t = tables[table_id]
-    t["occupied"] = True
-    t["id_mp"] = id_mp
-    t["order_number"] = order_number
-
-    print(f"[Backend] AUTO-DETECT mp={id_mp} -> mesa={table_id} pedido={order_number}")
-
-
-# =========================
-# Ingesta de eventos desde microbit (MMo)
-# =========================
-
-last_microbit_events = []  # para debug
-
-def ingest_microbit_event(evt: dict):
-    """
-    Todo lo que imprime el MMo como JSON entra acá.
-    Además, reaccionamos a eventos importantes (ASSOC_OK).
-    """
-    last_microbit_events.append(evt)
-    if len(last_microbit_events) > 100:
-        last_microbit_events.pop(0)
-
-    # ---- AUTO-DETECT cuando el MMo confirma asociación ----
-    # Esperamos algo como: {"evt":"ASSOC_OK","id_mp":4821,"id_mme":3,...}
+def ingest_microbit_event(evt):
+    """Procesa eventos que llegan del MMo (Hardware)"""
+    
+    # CASO 1: Asociación (Golpe detectado y confirmado)
     if evt.get("evt") == "ASSOC_OK":
-        try:
-            id_mp = int(evt.get("id_mp"))
-            id_mme = int(evt.get("id_mme"))
-            table_id = id_mme  # por ahora: 1 a 1 (id_mme == número de mesa)
+        mp = int(evt.get("id_mp"))
+        # IMPORTANTE: Aquí llega el ID del chip de la mesa (ej: 4582)
+        # El controller se encarga de traducir 4582 -> Mesa 1
+        id_mme_recibido = int(evt.get("id_mme"))
+        
+        print(f"[Hardware] ASSOC_OK: MP {mp} choca con MMe {id_mme_recibido}")
+        controller.detect_mp_on_table(mp, id_mme_recibido)
+    
+    # CASO 2: Recogida (Botón A pulsado en MP)
+    # Puede venir como evt="RECOGIDO" o type=8 (depende del firmware MMo)
+    elif evt.get("evt") == "RECOGIDO" or evt.get("type") == 8 or (evt.get("evt") == "RX" and evt.get("tipo") == 8):
+        # A veces el ID viene en 'id_mp' o 'id_origen'
+        mp = evt.get("id_mp") or evt.get("id_origen")
+        if mp:
+            print(f"[Hardware] RECOGIDO: MP {int(mp)}")
+            controller.pickup_order(int(mp))
 
-            apply_detect(id_mp, table_id)
-        except Exception as e:
-            print("[Backend] ERROR procesando ASSOC_OK:", e)
-
-# Creamos el serial manager global
-serial_mgr = SerialManager(port=MICROBIT_PORT, baudrate=MICROBIT_BAUD, on_event=ingest_microbit_event)
-
+serial_mgr = SerialManager(MICROBIT_PORT, 115200, ingest_microbit_event)
+serial_mgr.start()
 
 # =========================
-# Endpoints usados por la interfaz
+# ENDPOINTS API
 # =========================
 
 @app.get("/tables")
-def get_tables():
-    return jsonify({"tables": list(tables.values())})
+def get_tables_info():
+    tables_data = controller.get_tables_with_orders()
+    pending_data = controller.get_pending_orders()
+    return jsonify({
+        "tables": tables_data,
+        "pending": pending_data
+    })
 
 @app.post("/orders/assign")
-def assign_order_to_mp():
-    data = request.get_json(force=True)
-    order_number = int(data["order_number"])
-    id_mp = int(data["id_mp"])
-
-    orders[order_number] = {
-        "order_number": order_number,
-        "id_mp": id_mp,
-        "status": "CREATED",
-    }
-
-    return jsonify({"order": orders[order_number]})
-
-@app.post("/detect")
-def detect_mp_on_table():
-    """
-    Simula / registra que un MP fue detectado en una mesa.
-    (en el futuro esto lo disparará el evento ASSOC_OK automáticamente)
-    """
-    data = request.get_json(force=True)
-    id_mp = int(data["id_mp"])
-    table_id = int(data["table_id"])
-
-    apply_detect(id_mp, table_id)
-    return jsonify({"table": tables.get(table_id)})
-
-@app.post("/tables/release")
-def release_table():
-    data = request.get_json(force=True)
-    table_id = int(data["table_id"])
-
-    if table_id not in tables:
-        return jsonify({"error": "table_not_found"}), 404
-
-    t = tables[table_id]
-    t["occupied"] = False
-    t["order_number"] = None
-    t["id_mp"] = None
-    # id_mme lo dejamos
-
-    return jsonify({"table": t})
+def assign_order():
+    d = request.get_json(force=True)
+    try:
+        ok = controller.assign_order_to_mp(int(d["order_number"]), int(d["id_mp"]))
+        if ok: return jsonify({"status": "ok"})
+        else: return jsonify({"error": "db_error_or_duplicate"}), 500
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
 
 @app.post("/orders/ready")
 def order_ready():
     """
-    Cocina marca pedido listo.
-    Requiere: order_number (int) e id_mc (int).
-    Backend busca la mesa del pedido y manda comando al MMo para emitir radio tipo 7:
-      [id_mc, id_mp, id_mme, order_number]
+    CAMARERO AVISA: PEDIDO LISTO
+    Aquí estaba el problema: enviábamos el número de pedido (100)
+    pero el microbit solo conoce su ID de hardware (1205).
     """
-    data = request.get_json(force=True)
+    d = request.get_json(force=True)
+    o_num = int(d["order_number"])
+    id_mc = int(d["id_mc"])
+    
+    # 1. Actualizar BD y OBTENER DATOS DEL MICROBIT
+    row = controller.mark_order_ready(o_num, id_mc)
+    
+    if not row:
+        return jsonify({"error": "Pedido no encontrado o ya recogido"}), 404
+    
+    # 2. Extraer el ID REAL del Microbit (MP)
+    # La BD nos devuelve: id_mp, mesa_actual_id...
+    id_mp_real = row["id_mp"] 
+    mesa_id = row["mesa_actual_id"]
+    
+    if not id_mp_real:
+        return jsonify({"error": "Error interno: Pedido sin ID MP asociado"}), 500
 
-    if "order_number" not in data or "id_mc" not in data:
-        return jsonify({"error": "missing_fields", "required": ["order_number", "id_mc"]}), 400
-
-    order_number = int(data["order_number"])
-    id_mc = int(data["id_mc"])
-
-    if order_number not in orders:
-        return jsonify({"error": "order_not_found"}), 404
-
-    order = orders[order_number]
-    id_mp = order["id_mp"]
-
-    # encontrar mesa ocupada por ese MP
-    table = find_table_by_mp(id_mp)
-    if not table:
-        return jsonify({"error": "order_has_no_table_yet"}), 409
-
-    table_id = int(table["table_id"])
-    id_mme = int(table["id_mme"])
-
-    # ✅ comando extendido (incluye order_number)
-    cmd = f"CMD:SEND7:{id_mc}:{order_number}:{id_mme}"
-
+    # 3. Construir comando correcto para el USB
+    # El MMo espera: CMD:SEND7:ID_MC:DESTINO:ID_MESA
+    # IMPORTANTE: En 'DESTINO' ponemos id_mp_real, NO el numero de pedido.
+    
+    cmd = f"CMD:SEND7:{id_mc}:{id_mp_real}:{mesa_id}"
+    
+    print(f"[Backend] Enviando aviso radio a MP {id_mp_real} (Pedido {o_num})")
     serial_mgr.send_line(cmd)
+    
+    return jsonify({"status": "aviso_enviado", "cmd": cmd})
 
-    order["status"] = "sent_to_waiter_device"
-    order["id_mc"] = id_mc
-
-    return jsonify({
-        "order_number": order_number,
-        "status": order["status"],
-        "id_mc": id_mc,
-        "id_mp": id_mp,
-        "id_mme": id_mme,
-        "table_id": table_id,
-        "radio_payload": {"type": 7, "id_mc": id_mc, "id_mp": id_mp, "id_mme": id_mme, "order_number": order_number}
-    })
-
-    """
-    Cocina marca pedido listo.
-    Backend determina a qué mesa y qué MP corresponde y manda comando al MMo para emitir radio tipo 7 al MC.
-    """
-    data = request.get_json(force=True)
-    order_number = int(data["order_number"])
-
-    if order_number not in orders:
-        return jsonify({"error": "order_not_found"}), 404
-
-    order = orders[order_number]
-    id_mp = order["id_mp"]
-
-    # encontrar mesa ocupada por ese MP
-    table = find_table_by_mp(id_mp)
-    if not table:
-        return jsonify({"error": "order_has_no_table_yet"}), 409
-
-    id_mme = int(table["id_mme"])
-    id_mc = ID_MC_DEFAULT
-
-    # mando comando al MMo por USB: CMD:SEND7:id_mc:id_mp:id_mme
-    cmd = f"CMD:SEND7:{id_mc}:{id_mp}:{id_mme}"
-    serial_mgr.send_line(cmd)
-
-    order["status"] = "sent_to_kitchen_device"
-
-    return jsonify({
-        "order_number": order_number,
-        "status": order["status"],
-        "id_mc": id_mc,
-        "id_mp": id_mp,
-        "id_mme": id_mme,
-        "table_id": table["table_id"],
-        "radio_payload": {"type": 7, "id_mc": id_mc, "id_mp": id_mp, "id_mme": id_mme}
-    })
-
-# =========================
-# Endpoints de debug / microbit
-# =========================
-
-@app.post("/events")
-def events():
-    """
-    Permite postear eventos externos (útil para simular ASSOC_OK sin radio).
-    """
-    evt = request.get_json(force=True)
-    ingest_microbit_event(evt)
-    return jsonify({"ok": True})
-
-@app.get("/microbit/events")
-def get_microbit_events():
-    return jsonify({"events": last_microbit_events})
-
-@app.post("/mmo/cmd/send7")
-def mmo_cmd_send7():
-    """
-    Debug manual para disparar send7 sin pasar por orders/ready
-    """
-    data = request.get_json(force=True)
-    id_mc = int(data["id_mc"])
-    id_mp = int(data["id_mp"])
-    id_mme = int(data["id_mme"])
-    serial_mgr.send_line(f"CMD:SEND7:{id_mc}:{id_mp}:{id_mme}")
-    return jsonify({"ok": True})
-
+@app.post("/debug/recogido")
+def debug_recogido():
+    d = request.get_json(force=True)
+    controller.pickup_order(int(d["id_mp"]))
+    return jsonify({"status": "simulated_pickup"})
 
 if __name__ == "__main__":
-    # IMPORTANTÍSIMO: use_reloader=False para que Flask NO arranque dos veces (si no, COM4 revienta)
-    serial_mgr.start()
-    app.run(host="127.0.0.1", port=5000, debug=True, use_reloader=False)
+    app.run(port=5000, debug=True, use_reloader=False)

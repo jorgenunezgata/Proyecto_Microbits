@@ -1,177 +1,195 @@
-# state_controller.py
-
-from dataclasses import dataclass, asdict
-from typing import Dict, Optional, Any
 import time
-
-
-@dataclass
-class TableState:
-    table_id: int
-    occupied: bool = False
-    order_number: Optional[int] = None   # pedido mostrado en mesa
-    id_mp: Optional[int] = None          # microbit del cliente asociado
-    id_mme: int = 0                      # id lógico (usamos table_id por defecto)
-
-    def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
-
+from db import get_db
 
 class StateController:
     """
-    Estado del sistema (en memoria).
-    Luego esto se migra a BD sin tocar los endpoints.
+    Controlador que gestiona la lógica de negocio usando SQLite.
+    Sustituye a los diccionarios en memoria.
     """
 
-    def __init__(self, num_tables: int, primary_mc_id: int = 1111):
-        self.num_tables = num_tables
-        self.primary_mc_id = primary_mc_id
-
-        # tables: table_id -> TableState
-        self.tables: Dict[int, TableState] = {
-            i: TableState(table_id=i, id_mme=i) for i in range(1, num_tables + 1)
-        }
-
-        # orders: order_number -> {"order_number":int, "id_mp":int|None, "status":str}
-        self.orders: Dict[int, Dict[str, Any]] = {}
-
-        # mp_to_order: id_mp -> order_number
-        self.mp_to_order: Dict[int, int] = {}
-
-        # mp_to_table: id_mp -> table_id
-        self.mp_to_table: Dict[int, int] = {}
-
-        # para debug / auditoría (luego va a BD)
-        self.events = []
+    def __init__(self):
+        pass
 
     # -------------------
-    # Helpers / getters
+    # LECTURA DE DATOS (GET)
     # -------------------
-    def get_tables(self):
-        return [self.tables[i].to_dict() for i in sorted(self.tables.keys())]
+    def get_tables_with_orders(self):
+        """
+        Devuelve la estructura completa para la Interfaz:
+        Lista de mesas, y dentro de cada una, su lista de 'active_orders'.
+        """
+        db = get_db()
+        cursor = db.cursor()
+
+        # 1. Obtener todas las mesas
+        cursor.execute("SELECT numero_mesa, id_mme FROM mesas")
+        rows_mesas = cursor.fetchall()
+
+        resultado = []
+
+        for row in rows_mesas:
+            mesa_id = row["numero_mesa"]
+            
+            # 2. Para cada mesa, buscar sus pedidos activos
+            cursor.execute("""
+                SELECT numero_pedido, id_mp, id_mc, turno_mc_id 
+                FROM pedidos 
+                WHERE mesa_actual_id = ? AND hora_recogida IS NULL
+            """, (mesa_id,))
+            
+            orders_rows = cursor.fetchall()
+            
+            active_orders = []
+            for o in orders_rows:
+                # Si hay ID_MC guardado, es que cocina ya avisó -> READY
+                status = "READY" if o["id_mc"] is not None else "COOKING"
+                
+                active_orders.append({
+                    "order_number": o["numero_pedido"],
+                    "id_mp": o["id_mp"],
+                    "id_mc": o["id_mc"], 
+                    "status": status
+                })
+
+            resultado.append({
+                "table_id": mesa_id,
+                "id_mme": row["id_mme"],
+                "occupied": len(active_orders) > 0,
+                "active_orders": active_orders
+            })
+
+        return resultado
+
+    def get_pending_orders(self):
+        """Devuelve pedidos asignados a MP pero que aún NO están en mesa"""
+        db = get_db()
+        cursor = db.cursor()
+        cursor.execute("""
+            SELECT numero_pedido, id_mp 
+            FROM pedidos 
+            WHERE mesa_actual_id IS NULL AND hora_recogida IS NULL
+        """)
+        rows = cursor.fetchall()
+        return [{"order_number": r["numero_pedido"], "id_mp": r["id_mp"]} for r in rows]
 
     # -------------------
-    # Acciones UI
+    # ESCRITURA (POST/PUT)
     # -------------------
-    def occupy_table(self, table_id: int):
-        self._require_table(table_id)
-        t = self.tables[table_id]
-        t.occupied = True
-        return t.to_dict()
-
-    def free_table(self, table_id: int):
-        self._require_table(table_id)
-        t = self.tables[table_id]
-        if t.id_mp is not None:
-            self.mp_to_table.pop(t.id_mp, None)
-        t.occupied = False
-        t.order_number = None
-        t.id_mp = None
-        return t.to_dict()
+# En backend/state_controller.py
 
     def assign_order_to_mp(self, order_number: int, id_mp: int):
-        self._require_positive(order_number, "order_number")
-        self._require_positive(id_mp, "id_mp")
+        """
+        Crea un nuevo registro en la tabla pedidos con VALIDACIÓN.
+        """
+        db = get_db()
+        cursor = db.cursor()
+        
+        # --- VALIDACIÓN 1: ¿Este MP ya tiene un pedido activo? ---
+        cursor.execute("""
+            SELECT numero_pedido FROM pedidos 
+            WHERE id_mp = ? AND hora_recogida IS NULL
+        """, (id_mp,))
+        existing = cursor.fetchone()
+        
+        if existing:
+            print(f"ERROR: El MP {id_mp} ya tiene el pedido activo {existing['numero_pedido']}")
+            return False # Devuelve fallo para que la interfaz se entere
+            
+        # --- VALIDACIÓN 2: ¿Este Número de Pedido ya existe hoy? ---
+        # (Opcional: evita duplicar el ticket 100 dos veces el mismo día)
+        fecha_dia = time.strftime("%Y-%m-%d")
+        cursor.execute("""
+            SELECT id FROM pedidos 
+            WHERE numero_pedido = ? AND fecha = ?
+        """, (order_number, fecha_dia))
+        if cursor.fetchone():
+             print(f"ERROR: El Pedido {order_number} ya existe hoy")
+             return False
 
-        self.orders.setdefault(order_number, {
-            "order_number": order_number,
-            "id_mp": None,
-            "status": "CREATED"
-        })
+        # Si pasa las validaciones, insertamos
+        ahora = time.strftime("%Y-%m-%d %H:%M:%S")
 
-        self.orders[order_number]["id_mp"] = id_mp
-        self.mp_to_order[id_mp] = order_number
+        try:
+            cursor.execute("""
+                INSERT INTO pedidos (numero_pedido, fecha, id_mp, hora_creacion)
+                VALUES (?, ?, ?, ?)
+            """, (order_number, fecha_dia, id_mp, ahora))
+            db.commit() 
+            return True
+        except Exception as e:
+            print(f"Error asignando pedido: {e}")
+            return False
 
-        # si ese mp ya estaba sentado en mesa, reflejar pedido en mesa
-        if id_mp in self.mp_to_table:
-            table_id = self.mp_to_table[id_mp]
-            t = self.tables[table_id]
-            t.order_number = order_number
-            t.occupied = True
-            t.id_mp = id_mp
+    def detect_mp_on_table(self, id_mp: int, id_mme_recibido: int):
+        """
+        El cliente se sienta: 
+        1. Traducimos el ID del Microbit (ej: 4582) al Número de Mesa (ej: 1).
+        2. Actualizamos el pedido.
+        """
+        db = get_db()
+        cursor = db.cursor()
+        ahora = time.strftime("%Y-%m-%d %H:%M:%S")
 
-        return dict(self.orders[order_number])
+        # PASO 1: TRADUCCIÓN (Buscar qué mesa tiene este Microbit)
+        cursor.execute("SELECT numero_mesa FROM mesas WHERE id_mme = ?", (id_mme_recibido,))
+        row_mesa = cursor.fetchone()
 
-    def detect_mp_on_table(self, id_mp: int, table_id: int):
-        self._require_positive(id_mp, "id_mp")
-        self._require_table(table_id)
+        if not row_mesa:
+            print(f"Error: El Microbit Mesa {id_mme_recibido} no está registrado en la BD.")
+            return False
+        
+        numero_mesa_real = row_mesa["numero_mesa"]
 
-        self.mp_to_table[id_mp] = table_id
+        # PASO 2: ACTUALIZACIÓN (Usando el número de mesa real, ej: 1)
+        cursor.execute("""
+            UPDATE pedidos 
+            SET mesa_actual_id = ?, hora_asociacion = ?
+            WHERE id_mp = ? AND hora_recogida IS NULL
+        """, (numero_mesa_real, ahora, id_mp))
+        
+        if cursor.rowcount > 0:
+            db.commit()
+            print(f"ASOCIACIÓN ÉXITO: Pedido (MP {id_mp}) -> Mesa {numero_mesa_real}")
+            return True
+        else:
+            print("No se encontró pedido activo para ese MP")
+            return False
 
-        t = self.tables[table_id]
-        t.occupied = True
-        t.id_mp = id_mp
+    def mark_order_ready(self, order_number: int, id_mc: int):
+        """
+        Cocina avisa: Marcamos qué camarero (MC) lo lleva.
+        """
+        db = get_db()
+        cursor = db.cursor()
+        
+        # Guardamos el ID del camarero en la columna id_mc
+        cursor.execute("""
+            UPDATE pedidos 
+            SET id_mc = ? 
+            WHERE numero_pedido = ? AND hora_recogida IS NULL
+        """, (id_mc, order_number))
+        
+        db.commit()
+        
+        cursor.execute("""
+            SELECT id_mp, mesa_actual_id FROM pedidos 
+            WHERE numero_pedido = ?
+        """, (order_number,))
+        return cursor.fetchone()
 
-        if id_mp in self.mp_to_order:
-            t.order_number = self.mp_to_order[id_mp]
+    def pickup_order(self, id_mp: int):
+        """
+        El camarero recoge el MP: Ponemos hora_recogida (Soft Delete).
+        """
+        db = get_db()
+        cursor = db.cursor()
+        ahora = time.strftime("%Y-%m-%d %H:%M:%S")
 
-        return t.to_dict()
-
-    def mark_order_ready(self, order_number: int):
-        self._require_positive(order_number, "order_number")
-
-        if order_number not in self.orders:
-            raise KeyError("order_not_found")
-
-        self.orders[order_number]["status"] = "READY"
-        id_mp = self.orders[order_number].get("id_mp")
-
-        if not id_mp:
-            # pedido existe pero no está asociado a MP
-            return {
-                "status": "error",
-                "message": "pedido no asignado a ningún MP",
-                "order_number": order_number
-            }
-
-        if id_mp not in self.mp_to_table:
-            # aún sin mesa
-            return {
-                "status": "queued_waiting_for_table",
-                "order_number": order_number,
-                "id_mp": id_mp
-            }
-
-        table_id = self.mp_to_table[id_mp]
-        id_mme = self.tables[table_id].id_mme
-
-        # mensaje que habría que mandar a la cocina (tipo 7)
-        radio_payload = {
-            "type": 7,
-            "id_mc": self.primary_mc_id,
-            "id_mp": id_mp,
-            "id_mme": id_mme
-        }
-
-        self.orders[order_number]["status"] = "SENT_TO_MC"
-
-        return {
-            "status": "sent_to_kitchen_device",
-            "order_number": order_number,
-            "id_mp": id_mp,
-            "table_id": table_id,
-            "id_mme": id_mme,
-            "id_mc": self.primary_mc_id,
-            "radio_payload": radio_payload
-        }
-
-    # -------------------
-    # Eventos microbits (para Paso 3)
-    # -------------------
-    def ingest_event(self, evt: Dict[str, Any]):
-        evt2 = dict(evt)
-        evt2["ts"] = time.time()
-        self.events.append(evt2)
-        # acá después implementamos el “interpretar tipos”
-        return evt2
-
-    # -------------------
-    # Validaciones
-    # -------------------
-    def _require_table(self, table_id: int):
-        if table_id not in self.tables:
-            raise KeyError("table_not_found")
-
-    def _require_positive(self, value: int, field: str):
-        if not isinstance(value, int) or value <= 0:
-            raise ValueError(f"{field}_invalid")
+        cursor.execute("""
+            UPDATE pedidos 
+            SET hora_recogida = ? 
+            WHERE id_mp = ? AND hora_recogida IS NULL
+        """, (ahora, id_mp))
+        
+        db.commit()
+        return cursor.rowcount > 0

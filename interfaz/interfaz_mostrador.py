@@ -1,308 +1,231 @@
 from graphics import *
 import time
 import requests
+import threading
 
-# --------------------------
-# Config API
-# --------------------------
+# CONFIGURACIÓN
 API_BASE = "http://127.0.0.1:5000"
-CANT_MESAS = 10
+ANCHO, ALTO = 1200, 600
 
-# --------------------------
-# Modelo UI (solo para dibujar)
-# --------------------------
-class Mesa:
-    def __init__(self, mesa_id: int):
-        self.mesa_id = mesa_id
-        self.ocupada = False
-        self.numero_pedido = None
-        self.id_mp = None
-        self.id_mme = mesa_id  # por defecto
-
-
-# --------------------------
-# HTTP helpers
-# --------------------------
-def api_get(path: str):
-    url = API_BASE + path
-    r = requests.get(url, timeout=3)
-    r.raise_for_status()
-    return r.json()
-
-def api_post(path: str, payload: dict):
-    url = API_BASE + path
-    r = requests.post(url, json=payload, timeout=3)
-    # Si backend devuelve 4xx/5xx, acá explota y lo atrapamos
-    r.raise_for_status()
-    return r.json()
-
-# --------------------------
-# Dibujo
-# --------------------------
-def dibujar_mesa(win, x, y, ancho, alto, mesa: Mesa):
-    rect = Rectangle(Point(x, y), Point(x + ancho, y + alto))
-    rect.setOutline("black")
-    rect.setWidth(2)
-    rect.setFill("green")
-
-    texto = Text(Point(x + ancho / 2, y + alto / 2), f"Mesa {mesa.mesa_id}\nLibre")
-    texto.setSize(10)
-
-    rect.draw(win)
-    texto.draw(win)
-    return rect, texto
-
-def actualizar_vista_mesa(rect, texto: Text, mesa: Mesa):
-    if mesa.ocupada:
-        rect.setFill("red")
-        if mesa.numero_pedido is not None:
-            texto.setText(f"Mesa {mesa.mesa_id}\nPedido {mesa.numero_pedido}")
-        else:
-            texto.setText(f"Mesa {mesa.mesa_id}\nOcupada")
-    else:
-        rect.setFill("green")
-        texto.setText(f"Mesa {mesa.mesa_id}\nLibre")
-
-def dibujar_boton(win, x1, y1, x2, y2, etiqueta):
-    rect = Rectangle(Point(x1, y1), Point(x2, y2))
-    rect.setFill("lightgray")
-    rect.setOutline("black")
-    rect.draw(win)
-
-    texto = Text(Point((x1 + x2) / 2, (y1 + y2) / 2), etiqueta)
-    texto.setSize(10)
-    texto.draw(win)
-
-    return rect
-
-def click_en_rectangulo(p, rect):
-    if p is None:
-        return False
-    x = p.getX()
-    y = p.getY()
-    p1 = rect.getP1()
-    p2 = rect.getP2()
-    return (p1.getX() <= x <= p2.getX()) and (p1.getY() <= y <= p2.getY())
-
-def pedir_cadena(win: GraphWin, prompt: str, estado_texto: Text, solo_numeros: bool = False):
-    estado_texto.setText(prompt)
-
-    x1, y1, x2, y2 = 250, 460, 650, 500
-    cuadro = Rectangle(Point(x1, y1), Point(x2, y2))
-    cuadro.setFill("white")
-    cuadro.setOutline("black")
-    cuadro.draw(win)
-
-    texto_input = Text(Point((x1 + x2) / 2, (y1 + y2) / 2), "")
-    texto_input.setSize(12)
-    texto_input.draw(win)
-
-    buffer = ""
-
-    while True:
-        try:
-            key = win.getKey()
-        except GraphicsError:
-            buffer = ""
-            break
-
-        if key == "Return":
-            break
-        elif key == "BackSpace":
-            buffer = buffer[:-1]
-        elif len(key) == 1:
-            if solo_numeros:
-                if key.isdigit():
-                    buffer += key
-            else:
-                buffer += key
-
-        texto_input.setText(buffer)
-
-    cuadro.undraw()
-    texto_input.undraw()
-    estado_texto.setText("Estado: listo")
-    return buffer.strip()
-
-# --------------------------
-# Sync UI con backend
-# --------------------------
-def sync_tables_from_backend(mesas_locales, mesas_dibujadas, estado_texto):
-    """
-    Trae GET /tables y actualiza lo dibujado.
-    """
+def api_post(path, data):
+    """Envía datos al servidor y devuelve True si todo fue bien"""
     try:
-        data = api_get("/tables")
-        for t in data.get("tables", []):
-            table_id = int(t["table_id"])
-            if table_id in mesas_dibujadas:
-                mesa, rect, texto = mesas_dibujadas[table_id]
-                mesa.ocupada = bool(t["occupied"])
-                mesa.numero_pedido = t.get("order_number", None)
-                mesa.id_mp = t.get("id_mp", None)
-                mesa.id_mme = t.get("id_mme", mesa.id_mme)
-                actualizar_vista_mesa(rect, texto, mesa)
-        estado_texto.setText("Estado: sincronizado con backend")
-        print("SYNC OK")
-    except Exception as e:
-        print("SYNC ERROR:", e)
-        estado_texto.setText("Estado: error al sincronizar (backend?)")
+        r = requests.post(API_BASE + path, json=data, timeout=1)
+        return r.ok
+    except: return False
 
-# --------------------------
-# Main UI
-# --------------------------
-def main():
-    win = GraphWin("Gestión de Mesas - Restaurante", 900, 520)
-    win.setBackground("white")
-
-    # Mesas locales (solo para dibujar)
-    mesas = [Mesa(i + 1) for i in range(CANT_MESAS)]
-
-    # Dibujo de mesas en grilla
-    ancho_mesa = 120
-    alto_mesa = 70
-    margen_x = 40
-    margen_y = 40
-    espacio_x = 20
-    espacio_y = 20
-
-    mesas_dibujadas = {}
-    for i, mesa in enumerate(mesas):
-        fila = i // 5
-        col = i % 5
-        x = margen_x + col * (ancho_mesa + espacio_x)
-        y = margen_y + fila * (alto_mesa + espacio_y)
-        rect, texto = dibujar_mesa(win, x, y, ancho_mesa, alto_mesa, mesa)
-        mesas_dibujadas[mesa.mesa_id] = (mesa, rect, texto)
-
-    # Botones
-    boton_ocupar = dibujar_boton(win, 30, 360, 190, 400, "OCUPAR MESA")
-    boton_liberar = dibujar_boton(win, 210, 360, 370, 400, "LIBERAR MESA")
-    boton_proceso = dibujar_boton(win, 390, 360, 620, 400, "PROCESO (pedido->MP)")
-    boton_detectar = dibujar_boton(win, 640, 360, 870, 400, "SIMULAR DETECCIÓN")
-    boton_ready = dibujar_boton(win, 30, 410, 250, 450, "PEDIDO LISTO (cocina)")
-    boton_sync = dibujar_boton(win, 270, 410, 450, 450, "REFRESCAR (GET /tables)")
-
-    estado_texto = Text(Point(650, 430), "Estado: listo")
-    estado_texto.setSize(12)
-    estado_texto.setTextColor("blue")
-    estado_texto.draw(win)
-
-    # Sync inicial (si backend está corriendo)
-    sync_tables_from_backend(mesas, mesas_dibujadas, estado_texto)
-
+def pedir_input(win, msg, es_numero=True):
+    """Muestra un cuadro de diálogo sobre la ventana gráfica"""
+    overlay = Rectangle(Point(350, 200), Point(850, 350))
+    overlay.setFill("white"); overlay.setOutline("blue"); overlay.setWidth(2)
+    overlay.draw(win)
+    
+    txt = Text(Point(600, 240), msg); txt.setSize(14); txt.setStyle("bold"); txt.draw(win)
+    entry = Entry(Point(600, 290), 20); entry.setSize(12); entry.draw(win)
+    
+    instr = Text(Point(600, 330), "[Escribe y presiona ENTER para confirmar]"); instr.setSize(8); instr.setTextColor("gray"); instr.draw(win)
+    
     while True:
+        key = win.getKey()
+        if key == "Return": break
+            
+    valor = entry.getText()
+    overlay.undraw(); txt.undraw(); entry.undraw(); instr.undraw()
+    
+    if es_numero and not valor.isdigit(): return None
+    return valor
+
+class Interfaz:
+    def __init__(self):
+        self.win = GraphWin("Sistema Localizador - Vista Camarero", ANCHO, ALTO)
+        self.win.setBackground("#f0f0f0")
+        self.mesas_gfx = {}
+        
+        titulo = Text(Point(ANCHO/2, 30), "ESTADO DE SALA EN TIEMPO REAL")
+        titulo.setSize(16); titulo.setStyle("bold")
+        titulo.draw(self.win)
+
+        self.msg_estado = Text(Point(ANCHO/2, ALTO-20), "Conectando...")
+        self.msg_estado.draw(self.win)
+        
+        self.crear_mesas()
+        self.crear_barra_lateral()
+        self.crear_botones()
+
+    def crear_mesas(self):
+        start_x, start_y = 50, 70
+        w, h = 150, 90
+        gap_x, gap_y = 30, 40
+        
+        for i in range(1, 11):
+            col = (i-1) % 5
+            row = (i-1) // 5
+            x1 = start_x + col * (w + gap_x)
+            y1 = start_y + row * (h + gap_y)
+            x2, y2 = x1 + w, y1 + h
+            
+            sombra = Rectangle(Point(x1+3, y1+3), Point(x2+3, y2+3))
+            sombra.setFill("gray"); sombra.setOutline("gray")
+            sombra.draw(self.win)
+            
+            rect = Rectangle(Point(x1, y1), Point(x2, y2))
+            rect.setFill("lightgreen")
+            rect.setWidth(2)
+            rect.draw(self.win)
+            
+            txt_id = Text(Point((x1+x2)/2, y1+20), f"MESA {i}")
+            txt_id.setSize(12); txt_id.setStyle("bold")
+            txt_id.draw(self.win)
+            
+            txt_info = Text(Point((x1+x2)/2, y1+55), "Libre")
+            txt_info.setSize(10)
+            txt_info.draw(self.win)
+            
+            self.mesas_gfx[i] = {"rect": rect, "t_id": txt_id, "t_info": txt_info}
+
+    def crear_barra_lateral(self):
+        x1, y1 = 980, 70
+        x2, y2 = 1180, 430
+        
+        bg = Rectangle(Point(x1, y1), Point(x2, y2))
+        bg.setFill("#ffffcc")
+        bg.setOutline("gray")
+        bg.draw(self.win)
+        
+        title = Text(Point((x1+x2)/2, y1+20), "PEDIDOS PENDIENTES\n(En barra)")
+        title.setSize(10); title.setStyle("bold")
+        title.draw(self.win)
+        
+        self.txt_pendientes = Text(Point((x1+x2)/2, (y1+y2)/2 + 10), "")
+        self.txt_pendientes.setSize(10)
+        self.txt_pendientes.draw(self.win)
+
+    def crear_botones(self):
+        y_pos = 450
+        h_btn = 60
+        self.btn_asignar = self.dibujar_btn(100, y_pos, 300, y_pos+h_btn, "NUEVO PEDIDO\n(Asociar MP)", "lightblue")
+        self.btn_listo = self.dibujar_btn(375, y_pos, 575, y_pos+h_btn, "PEDIDO LISTO\n(Avisar Camarero)", "orange")
+        self.btn_refresh = self.dibujar_btn(650, y_pos, 850, y_pos+h_btn, "Forzar Refresco", "lightgray")
+
+    def dibujar_btn(self, x1, y1, x2, y2, label, color):
+        r = Rectangle(Point(x1, y1), Point(x2, y2))
+        r.setFill(color)
+        r.setOutline("black")
+        r.setWidth(2)
+        r.draw(self.win)
+        t = Text(Point((x1+x2)/2, (y1+y2)/2), label)
+        t.setSize(11)
+        t.setStyle("bold")
+        t.draw(self.win)
+        return r
+
+    def click_en(self, pt, rect):
+        p1, p2 = rect.getP1(), rect.getP2()
+        return p1.getX() <= pt.getX() <= p2.getX() and p1.getY() <= pt.getY() <= p2.getY()
+
+    def actualizar(self):
         try:
-            click = win.checkMouse()
-        except GraphicsError:
-            break
-
-        if click:
-            # OCUPAR
-            if click_en_rectangulo(click, boton_ocupar):
-                buffer = pedir_cadena(win, "Ingrese número de mesa a OCUPAR", estado_texto, solo_numeros=True)
-                if buffer:
-                    try:
-                        nro = int(buffer)
-                        api_post("/tables/occupy", {"table_id": nro})
-                        print(f"API ocupar mesa {nro}")
-                        sync_tables_from_backend(mesas, mesas_dibujadas, estado_texto)
-                    except Exception as e:
-                        print("ERROR ocupar:", e)
-                        estado_texto.setText("Estado: error al ocupar")
-
-            # LIBERAR
-            elif click_en_rectangulo(click, boton_liberar):
-                buffer = pedir_cadena(win, "Ingrese número de mesa a LIBERAR", estado_texto, solo_numeros=True)
-                if buffer:
-                    try:
-                        nro = int(buffer)
-                        api_post("/tables/free", {"table_id": nro})
-                        print(f"API liberar mesa {nro}")
-                        sync_tables_from_backend(mesas, mesas_dibujadas, estado_texto)
-                    except Exception as e:
-                        print("ERROR liberar:", e)
-                        estado_texto.setText("Estado: error al liberar")
-
-            # PROCESO: pedido->MP
-            elif click_en_rectangulo(click, boton_proceso):
-                b_pedido = pedir_cadena(win, "Ingrese número de PEDIDO", estado_texto, solo_numeros=True)
-                if not b_pedido:
-                    estado_texto.setText("Estado: pedido vacío")
-                else:
-                    try:
-                        order_number = int(b_pedido)
-                        b_mp = pedir_cadena(win, "Ingrese ID del MP (microbit cliente)", estado_texto, solo_numeros=True)
-                        if not b_mp:
-                            estado_texto.setText("Estado: MP vacío")
+            r = requests.get(API_BASE + "/tables", timeout=0.2)
+            if not r.ok: return
+            json_resp = r.json()
+            
+            data_mesas = json_resp["tables"]
+            data_pendientes = json_resp.get("pending", [])
+            
+            # --- ACTUALIZACIÓN DE MESAS ---
+            for t in data_mesas:
+                tid = t["table_id"]
+                gfx = self.mesas_gfx.get(tid)
+                if not gfx: continue
+                
+                pedidos = t.get("active_orders", [])
+                
+                if len(pedidos) > 0:
+                    # Contadores para lógica de color
+                    total = len(pedidos)
+                    listos = 0
+                    info_text = ""
+                    
+                    for p in pedidos:
+                        n_p = p.get('order_number') or "?"
+                        n_mp = p.get('id_mp') or "?"
+                        
+                        # FORMATO DE TEXTO DIFERENCIADO
+                        if p.get("status") == "READY":
+                            listos += 1
+                            # Usamos ">>" para destacar visualmente
+                            mc_id = p.get("id_mc")
+                            info_text += f">> P:{n_p} (MC:{mc_id})\n"
                         else:
-                            id_mp = int(b_mp)
-                            api_post("/orders/assign", {"order_number": order_number, "id_mp": id_mp})
-                            print(f"API asignar pedido {order_number} -> MP {id_mp}")
-                            sync_tables_from_backend(mesas, mesas_dibujadas, estado_texto)
-                    except Exception as e:
-                        print("ERROR proceso:", e)
-                        estado_texto.setText("Estado: error en proceso")
-
-            # SIMULAR DETECCIÓN: MP en mesa
-            elif click_en_rectangulo(click, boton_detectar):
-                b_mp = pedir_cadena(win, "Ingrese ID del MP detectado", estado_texto, solo_numeros=True)
-                if not b_mp:
-                    estado_texto.setText("Estado: MP vacío")
-                else:
-                    try:
-                        id_mp = int(b_mp)
-                        b_mesa = pedir_cadena(win, "Ingrese número de MESA detectada", estado_texto, solo_numeros=True)
-                        if not b_mesa:
-                            estado_texto.setText("Estado: mesa vacía")
-                        else:
-                            nro_mesa = int(b_mesa)
-                            api_post("/detect", {"id_mp": id_mp, "table_id": nro_mesa})
-                            print(f"API detectar MP {id_mp} en mesa {nro_mesa}")
-                            sync_tables_from_backend(mesas, mesas_dibujadas, estado_texto)
-                    except Exception as e:
-                        print("ERROR detectar:", e)
-                        estado_texto.setText("Estado: error en detección")
-
-                        # PEDIDO LISTO
-            elif click_en_rectangulo(click, boton_ready):
-                b_pedido = pedir_cadena(win, "Ingrese número de PEDIDO listo", estado_texto, solo_numeros=True)
-                if not b_pedido:
-                    estado_texto.setText("Estado: pedido vacío")
-                else:
-                    b_mc = pedir_cadena(win, "Ingrese ID del CAMARERO (MC)", estado_texto, solo_numeros=True)
-                    if not b_mc:
-                        estado_texto.setText("Estado: id_mc vacío")
+                            # Texto normal para lo que sigue cocinándose
+                            info_text += f"   P:{n_p} (MP:{n_mp})\n"
+                    
+                    # LÓGICA DE COLOR (SEMÁFORO)
+                    if listos == 0:
+                        # Nada listo -> Rojo suave (Esperando)
+                        gfx["rect"].setFill("#ff9999") 
+                    elif listos < total:
+                        # Mixto -> Amarillo (Atención parcial)
+                        gfx["rect"].setFill("#ffff99") 
                     else:
-                        try:
-                            order_number = int(b_pedido)
-                            id_mc = int(b_mc)
+                        # Todos listos -> Naranja Fuerte (Servicio completo)
+                        gfx["rect"].setFill("orange")
+                    
+                    gfx["t_info"].setText(info_text.strip())
+                    gfx["t_info"].setSize(9 if total > 1 else 11)
+                    gfx["t_info"].setTextColor("black")
 
-                            res = requests.post(
-                                API_BASE + "/orders/ready",
-                                json={"order_number": order_number, "id_mc": id_mc},
-                                timeout=3
-                            )
+                else:
+                    # MESA LIBRE
+                    gfx["rect"].setFill("lightgreen")
+                    gfx["t_info"].setText("Libre")
+                    gfx["t_info"].setSize(10)
+                    gfx["t_info"].setTextColor("darkgreen")
+            
+            # --- ACTUALIZACIÓN DE BARRA LATERAL ---
+            str_pendientes = ""
+            for p in data_pendientes:
+                str_pendientes += f"• Pedido {p['order_number']}\n  [MP: {p['id_mp']}]\n\n"
+            if not str_pendientes: str_pendientes = "(Ninguno)"
+            self.txt_pendientes.setText(str_pendientes)
 
-                            print("API pedido listo status:", res.status_code, res.text)
-                            if res.ok:
-                                estado_texto.setText(f"Estado: pedido {order_number} enviado a MC {id_mc}")
-                            else:
-                                estado_texto.setText(f"Estado: error pedido listo ({res.status_code})")
+            self.msg_estado.setText("Sistema Sincronizado")
+            self.msg_estado.setTextColor("green")
+        except:
+            self.msg_estado.setText("CONEXIÓN PERDIDA CON SERVIDOR")
+            self.msg_estado.setTextColor("red")
 
-                        except Exception as e:
-                            print("ERROR pedido listo:", e)
-                            estado_texto.setText("Estado: error pedido listo")
+    def run(self):
+        while True:
+            self.actualizar()
+            try:
+                pt = self.win.checkMouse()
+                if pt:
+                    if self.click_en(pt, self.btn_asignar):
+                        p = pedir_input(self.win, "Número de Pedido:")
+                        if p:
+                            mp = pedir_input(self.win, f"ID Microbit para Pedido {p}:")
+                            if mp:
+                                if api_post("/orders/assign", {"order_number": int(p), "id_mp": int(mp)}):
+                                    self.msg_estado.setText(f"Pedido {p} asignado a MP {mp}")
 
+                    elif self.click_en(pt, self.btn_listo):
+                        p = pedir_input(self.win, "Nº Pedido LISTO:")
+                        if p:
+                            mc = pedir_input(self.win, "ID Camarero (MC):")
+                            if mc:
+                                if api_post("/orders/ready", {"order_number": int(p), "id_mc": int(mc)}):
+                                    self.msg_estado.setText(f"Aviso enviado a Camarero {mc}")
 
-            # REFRESCAR
-            elif click_en_rectangulo(click, boton_sync):
-                sync_tables_from_backend(mesas, mesas_dibujadas, estado_texto)
+                    elif self.click_en(pt, self.btn_refresh):
+                        self.msg_estado.setText("Refrescando...")
+                        self.actualizar()
 
-        time.sleep(0.05)
-
-    win.close()
-
+            except GraphicsError: break
+            
+            # Sondeo cada 0.1s. Si te satura la terminal, cámbialo a 1.0
+            time.sleep(0.1)
 
 if __name__ == "__main__":
-    main()
+    app = Interfaz()
+    app.run()
