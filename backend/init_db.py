@@ -14,11 +14,13 @@ def init_data():
     try:
 
         ID_REAL_MESA_1 = 2833
+        ID_REAL_MESA_2 = 1077
 
         # Insertamos: La Mesa Nº 1 tiene el Microbit ID_REAL_MESA_1
         cursor.execute("INSERT OR IGNORE INTO mesas (numero_mesa, id_mme) VALUES (?, ?)", (1, ID_REAL_MESA_1))
+        cursor.execute("INSERT OR IGNORE INTO mesas (numero_mesa, id_mme) VALUES (?, ?)", (2, ID_REAL_MESA_2))
 
-        for i in range(2, 11):
+        for i in range(3, 11):
             # Sintaxis: INSERT OR IGNORE para no fallar si ya existen
             cursor.execute("INSERT OR IGNORE INTO mesas (numero_mesa, id_mme) VALUES (?, ?)", (i, i))
         

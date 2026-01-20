@@ -13,37 +13,6 @@ class StateController:
     # -------------------
     # LECTURA DE DATOS (GET)
     # -------------------
-
-    def get_free_waiters(self):
-        """Devuelve lista de camareros que están trabajando y NO tienen pedidos activos"""
-        db = get_db()
-        cursor = db.cursor()
-
-        # 1. Obtener todos los camareros con turno abierto (trabajando ahora)
-        cursor.execute("""
-            SELECT t.id_mc, c.nombre 
-            FROM turnos_mc t
-            JOIN camareros c ON t.dni_camarero = c.dni
-            WHERE t.hora_fin IS NULL
-        """)
-        working = cursor.fetchall() # Lista de filas (id_mc, nombre)
-
-        # 2. Obtener los ID de camareros que están ocupados (tienen pedido sin recoger)
-        cursor.execute("""
-            SELECT DISTINCT id_mc FROM pedidos 
-            WHERE id_mc IS NOT NULL AND hora_recogida IS NULL
-        """)
-        busy_rows = cursor.fetchall()
-        busy_ids = [row["id_mc"] for row in busy_rows]
-
-        # 3. Filtrar: Solo devolvemos los que NO están en la lista de ocupados
-        disponibles = []
-        for w in working:
-            if w["id_mc"] not in busy_ids:
-                disponibles.append(f"{w['id_mc']} ({w['nombre']})")
-        
-        return disponibles
-
     def get_tables_with_orders(self):
         """
         Devuelve la estructura completa para la Interfaz:
@@ -102,11 +71,40 @@ class StateController:
         """)
         rows = cursor.fetchall()
         return [{"order_number": r["numero_pedido"], "id_mp": r["id_mp"]} for r in rows]
+    
+    def get_free_waiters(self):
+        """Devuelve lista de camareros que están trabajando y NO tienen pedidos activos"""
+        db = get_db()
+        cursor = db.cursor()
+
+        # 1. Obtener todos los camareros con turno abierto (trabajando ahora)
+        cursor.execute("""
+            SELECT t.id_mc, c.nombre 
+            FROM turnos_mc t
+            JOIN camareros c ON t.dni_camarero = c.dni
+            WHERE t.hora_fin IS NULL
+        """)
+        working = cursor.fetchall() 
+
+        # 2. Obtener los ID de camareros que están ocupados
+        cursor.execute("""
+            SELECT DISTINCT id_mc FROM pedidos 
+            WHERE id_mc IS NOT NULL AND hora_recogida IS NULL
+        """)
+        busy_rows = cursor.fetchall()
+        busy_ids = [row["id_mc"] for row in busy_rows]
+
+        # 3. Filtrar
+        disponibles = []
+        for w in working:
+            if w["id_mc"] not in busy_ids:
+                disponibles.append(f"{w['id_mc']} ({w['nombre']})")
+        
+        return disponibles
 
     # -------------------
     # ESCRITURA (POST/PUT)
     # -------------------
-# En backend/state_controller.py
 
     def assign_order_to_mp(self, order_number: int, id_mp: int):
         """
@@ -115,7 +113,7 @@ class StateController:
         db = get_db()
         cursor = db.cursor()
         
-        # --- VALIDACIÓN 1: ¿Este MP ya tiene un pedido activo? ---
+        # Validación 1: ¿MP ocupado?
         cursor.execute("""
             SELECT numero_pedido FROM pedidos 
             WHERE id_mp = ? AND hora_recogida IS NULL
@@ -124,10 +122,9 @@ class StateController:
         
         if existing:
             print(f"ERROR: El MP {id_mp} ya tiene el pedido activo {existing['numero_pedido']}")
-            return False # Devuelve fallo para que la interfaz se entere
+            return False 
             
-        # --- VALIDACIÓN 2: ¿Este Número de Pedido ya existe hoy? ---
-        # (Opcional: evita duplicar el ticket 100 dos veces el mismo día)
+        # Validación 2: ¿Número duplicado hoy?
         fecha_dia = time.strftime("%Y-%m-%d")
         cursor.execute("""
             SELECT id FROM pedidos 
@@ -137,7 +134,6 @@ class StateController:
              print(f"ERROR: El Pedido {order_number} ya existe hoy")
              return False
 
-        # Si pasa las validaciones, insertamos
         ahora = time.strftime("%Y-%m-%d %H:%M:%S")
 
         try:
@@ -153,15 +149,14 @@ class StateController:
 
     def detect_mp_on_table(self, id_mp: int, id_mme_recibido: int):
         """
-        El cliente se sienta: 
-        1. Traducimos el ID del Microbit (ej: 4582) al Número de Mesa (ej: 1).
-        2. Actualizamos el pedido.
+        El cliente se sienta (o se cambia de mesa).
+        Registra la asociación y, si es un cambio, lo guarda en el historial.
         """
         db = get_db()
         cursor = db.cursor()
         ahora = time.strftime("%Y-%m-%d %H:%M:%S")
 
-        # PASO 1: TRADUCCIÓN (Buscar qué mesa tiene este Microbit)
+        # 1. TRADUCCIÓN (Buscar qué mesa tiene este Microbit)
         cursor.execute("SELECT numero_mesa FROM mesas WHERE id_mme = ?", (id_mme_recibido,))
         row_mesa = cursor.fetchone()
 
@@ -169,31 +164,49 @@ class StateController:
             print(f"Error: El Microbit Mesa {id_mme_recibido} no está registrado en la BD.")
             return False
         
-        numero_mesa_real = row_mesa["numero_mesa"]
+        nueva_mesa = row_mesa["numero_mesa"]
 
-        # PASO 2: ACTUALIZACIÓN (Usando el número de mesa real, ej: 1)
+        # 2. OBTENER ESTADO ACTUAL DEL PEDIDO
+        cursor.execute("""
+            SELECT id, mesa_actual_id FROM pedidos 
+            WHERE id_mp = ? AND hora_recogida IS NULL
+        """, (id_mp,))
+        pedido_actual = cursor.fetchone()
+
+        if not pedido_actual:
+            print(f"No se encontró pedido activo para MP {id_mp}")
+            return False
+
+        pedido_db_id = pedido_actual["id"]
+        mesa_anterior = pedido_actual["mesa_actual_id"]
+
+        # 3. LÓGICA DE CAMBIO DE MESA
+        # Si ya tenía una mesa y es diferente a la nueva -> Es un cambio
+        if mesa_anterior is not None and mesa_anterior != nueva_mesa:
+            print(f"⚡ CAMBIO DE MESA DETECTADO: {mesa_anterior} -> {nueva_mesa}")
+            try:
+                cursor.execute("""
+                    INSERT INTO cambios_mesa (pedido_db_id, mesa_origen, mesa_destino, hora_cambio)
+                    VALUES (?, ?, ?, ?)
+                """, (pedido_db_id, mesa_anterior, nueva_mesa, ahora))
+            except Exception as e:
+                print(f"Error guardando historial de cambio: {e}")
+
+        # 4. ACTUALIZACIÓN (Usando el número de mesa real)
         cursor.execute("""
             UPDATE pedidos 
             SET mesa_actual_id = ?, hora_asociacion = ?
-            WHERE id_mp = ? AND hora_recogida IS NULL
-        """, (numero_mesa_real, ahora, id_mp))
+            WHERE id = ?
+        """, (nueva_mesa, ahora, pedido_db_id))
         
-        if cursor.rowcount > 0:
-            db.commit()
-            print(f"ASOCIACIÓN ÉXITO: Pedido (MP {id_mp}) -> Mesa {numero_mesa_real}")
-            return True
-        else:
-            print("No se encontró pedido activo para ese MP")
-            return False
+        db.commit()
+        print(f"ASOCIACIÓN ÉXITO: Pedido (MP {id_mp}) -> Mesa {nueva_mesa}")
+        return True
 
     def mark_order_ready(self, order_number: int, id_mc: int):
-        """
-        Cocina avisa: Marcamos qué camarero (MC) lo lleva.
-        """
         db = get_db()
         cursor = db.cursor()
         
-        # Guardamos el ID del camarero en la columna id_mc
         cursor.execute("""
             UPDATE pedidos 
             SET id_mc = ? 
@@ -209,9 +222,6 @@ class StateController:
         return cursor.fetchone()
 
     def pickup_order(self, id_mp: int):
-        """
-        El camarero recoge el MP: Ponemos hora_recogida (Soft Delete).
-        """
         db = get_db()
         cursor = db.cursor()
         ahora = time.strftime("%Y-%m-%d %H:%M:%S")

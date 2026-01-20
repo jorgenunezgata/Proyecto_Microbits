@@ -7,16 +7,16 @@ MI_ID_PROPIO = 0
 _CONTADOR_SECUENCIA = 0
 
 # --- GESTIÓN DE MEMORIA ---
-MAX_HISTORIAL = 100
+MAX_HISTORIAL = 50  # <--- Aumentado a 50 como recomendamos
 historial = []
 
 # --- ESTADOS DEL SISTEMA ---
-EN_REPOSO = 3           # <--- NUEVO ESTADO INICIAL
+EN_REPOSO = 3
 ESPERANDO_ASOCIACION = 0
 ESPERANDO_COMIDA = 1
 COMIDA_LISTA = 2
 
-estado_actual = EN_REPOSO # <--- Empezamos dormidos
+estado_actual = EN_REPOSO 
 esperando_confirmacion = False
 tiempo_inicio_asociacion = 0
 aviso_contacto_mostrado = False
@@ -69,16 +69,13 @@ ultimo_blink = 0
 blink_state = False
 
 while True:
-    # --- LOGICA BOTÓN B: VER ID Y DESPERTAR ---
+    # --- BOTÓN B: VER ID Y DESPERTAR ---
     if button_b.was_pressed():
-        # 1. Mostramos ID (Bloqueante)
         display.scroll(str(MI_ID_PROPIO))
-        
-        # 2. Si estábamos dormidos, despertamos
         if estado_actual == EN_REPOSO:
             estado_actual = ESPERANDO_ASOCIACION
             display.show(Image.MUSIC_QUAVER)
-    # ------------------------------------------
+    # -----------------------------------
 
     msg_raw = radio.receive()
     
@@ -119,7 +116,6 @@ while True:
                         elif tipo == 8: # Apagado remoto
                             if len(partes) > 3 and int(partes[3]) == MI_ID_PROPIO:
                                 mensaje_para_mi = True
-                                # Si recibimos apagado remoto, vamos a REPOSO
                                 if estado_actual != EN_REPOSO:
                                     estado_actual = EN_REPOSO
                                     display.show("R")
@@ -133,9 +129,7 @@ while True:
     # --- MÁQUINA DE ESTADOS ---
     
     if estado_actual == EN_REPOSO:
-        # Estado de bajo consumo / espera
         display.show("-")
-        # Aquí NO leemos acelerómetro, por lo que no mandará mensajes "Quiero Asociarme"
     
     elif estado_actual == ESPERANDO_ASOCIACION:
         if esperando_confirmacion:
@@ -162,6 +156,7 @@ while True:
             if fuerza > UMBRAL_GOLPE or boton_a:
                 if boton_a: display.show("A")
                 
+                # Ráfaga inicial (50ms)
                 for _ in range(3):
                     enviar_mensaje(3, [MI_ID_PROPIO])
                     sleep(50) 
@@ -179,11 +174,14 @@ while True:
 
     elif estado_actual == ESPERANDO_COMIDA:
         display.show(Image.HAPPY)
-        # Aquí el botón A podía resetear, ahora mejor que vuelva a REPOSO si es un error
+        
+        # --- NUEVO: BOTÓN A PARA CAMBIO DE MESA ---
         if button_a.was_pressed():
-            display.scroll("RESET")
-            estado_actual = EN_REPOSO
+            display.scroll("CAMBIO") # Feedback visual
+            estado_actual = ESPERANDO_ASOCIACION # Volvemos a permitir asociar
             esperando_confirmacion = False
+            # Ahora el usuario golpeará la nueva mesa y se asociará
+        # ------------------------------------------
 
     elif estado_actual == COMIDA_LISTA:
         now = running_time()
@@ -211,6 +209,5 @@ while True:
              
              sleep(500)
              display.clear()
-             # VOLVEMOS A DORMIR
              estado_actual = EN_REPOSO
              sleep(500)
