@@ -12,13 +12,6 @@ _CONTADOR_SECUENCIA = 0
 MAX_HISTORIAL = 20
 historial = []
 
-def mensaje_ya_visto(msg):
-    clave = (msg.tipo, msg.id_origen, msg.secuencia)
-    if clave in historial: return True
-    historial.append(clave)
-    if len(historial) > MAX_HISTORIAL: historial.pop(0)
-    return False
-
 def obtener_id_unico():
     b = machine.unique_id()
     val = int.from_bytes(b, "big")
@@ -38,6 +31,8 @@ def enviar_mensaje(tipo, lista_datos=[]):
         datos_str = ":" + ":".join([str(x) for x in lista_datos])
     paquete = "{}:{}:{}{}".format(tipo, MI_ID_PROPIO, _CONTADOR_SECUENCIA, datos_str)
     radio.send(paquete)
+    # Nos añadimos al historial para no procesar nuestros propios ecos
+    historial.append((tipo, MI_ID_PROPIO, _CONTADOR_SECUENCIA))
 
 class Mensaje:
     def __init__(self, tipo, id_origen, secuencia, info):
@@ -61,17 +56,16 @@ class Mensaje:
                 if len(info) >= 1: self.id_mp = info[0]
         except: pass
 
-def recibir_mensaje():
-    raw = radio.receive()
-    if not raw: return None
+def parsear_raw(paquete_raw):
     try:
-        partes = raw.split(":")
+        partes = paquete_raw.split(":")
         if len(partes) < 3: return None
         tipo = int(partes[0]); origen = int(partes[1]); sec = int(partes[2])
         info = []
-        for d in partes[3:]:
-            try: info.append(int(d))
-            except: info.append(d)
+        if len(partes) > 3:
+            for d in partes[3:]:
+                try: info.append(int(d))
+                except: info.append(d)
         return Mensaje(tipo, origen, sec, info)
     except: return None
 
@@ -87,8 +81,6 @@ def emit(evt, **fields):
 # --- LÓGICA MATCH ---
 GRUPO_RADIO = 7
 MATCH_WINDOW_MS = 3000
-
-# ¡CORREGIDO! Estaba en 350, lo volvemos a poner permisivo
 SIM_THRESHOLD_BLOCKS = 2000
 
 def now_ms(): return running_time()
@@ -120,19 +112,12 @@ def score_blocks(a4, b4):
     for i in range(n): s += abs(a4[i] - b4[i])
     return s // n
 
-def mesh_forward(msg):
-    if msg.tipo in (6, 7, 8):
-        reenviar(msg)
-
-def reenviar(msg):
-    if msg.tipo == 6: enviar_mensaje(6, [msg.id_mp])
-    elif msg.tipo == 7: enviar_mensaje(7, [msg.id_mc, msg.id_mp, msg.id_mme])
-    elif msg.tipo == 8: enviar_mensaje(8, [msg.id_mp])
-
 def try_match(id_mp):
     if id_mp not in mp_seq or id_mp not in mme_seq: return
     t_mp, seq_mp = mp_seq[id_mp]
     t_mme, id_mme, seq_mme = mme_seq[id_mp]
+    
+    # Si ha pasado mucho tiempo entre una señal y otra, descartar
     if abs(t_mp - t_mme) > MATCH_WINDOW_MS: return
 
     mp4 = compress_blocks(seq_mp, 4)
@@ -142,6 +127,7 @@ def try_match(id_mp):
 
     if score <= SIM_THRESHOLD_BLOCKS:
         mp_to_mme[id_mp] = id_mme
+        # Enviamos confirmación (Tipo 6) al MP
         enviar_mensaje(6, [id_mp])
         emit("ASSOC_OK", id_mp=id_mp, id_mme=id_mme, score=score)
         display.show(Image.YES); sleep(300); display.show(Image.TARGET)
@@ -154,31 +140,23 @@ def cleanup_mp(id_mp):
         emit("ASSOC_CLEAR", id_mp=id_mp, id_mme=old)
 
 def handle_usb_command(cmd_str):
-    # Verificamos formato
-    if not cmd_str.startswith("CMD:SEND7:"):
-        return
-
+    if not cmd_str.startswith("CMD:SEND7:"): return
     parts = cmd_str.split(":")
-    # Esperamos: CMD, SEND7, ID_MC, ID_MP, ID_MESA
+    # Esperamos: CMD:SEND7:ID_MC:ID_MP:ID_MESA
     if len(parts) != 5:
         emit("DEBUG_FAIL", reason="length_error", len=len(parts))
         return
 
     try:
         id_mc = int(parts[2])
-        # IMPORTANTE: El backend envía el ID del MP en la posición 3
-        order_number_o_mp = int(parts[3]) 
+        id_mp = int(parts[3]) 
         id_mme = int(parts[4])
 
-        # Enviamos por radio: 7:MMO_ID:SEQ:ID_MC:ID_MP:ID_MESA
-        enviar_mensaje(7, [id_mc, order_number_o_mp, id_mme])
+        # Enviamos Tipo 7 (Pedido Listo)
+        enviar_mensaje(7, [id_mc, id_mp, id_mme])
         
-        emit("SEND7_CMD_OK", target=order_number_o_mp)
-        
-        # Feedback visual CLARO
-        display.show("7")
-        sleep(500)
-        display.show(Image.TARGET)
+        emit("SEND7_CMD_OK", target=id_mp)
+        display.show("7"); sleep(500); display.show(Image.TARGET)
     except Exception as e:
         emit("SEND7_EXCEPTION", error=str(e))
 
@@ -189,43 +167,62 @@ def main():
     emit("MMO_READY", grupo=GRUPO_RADIO)
 
     while True:
-        msg = recibir_mensaje()
-        if msg:
-            if mensaje_ya_visto(msg): continue 
+        # 1. RECEPCIÓN RAW
+        msg_raw = radio.receive()
+        
+        if msg_raw:
+            msg = parsear_raw(msg_raw)
+            if msg:
+                # 2. FILTRO DE ECO Y DUPLICADOS
+                # Si soy yo mismo el origen, ignorar
+                if msg.id_origen != MI_ID_PROPIO:
+                    
+                    clave = (msg.tipo, msg.id_origen, msg.secuencia)
+                    
+                    # Si ya lo vi, no hago NADA (ni reenvío, ni emito al PC)
+                    if clave not in historial:
+                        historial.append(clave)
+                        if len(historial) > MAX_HISTORIAL: historial.pop(0)
 
-            emit("RX", tipo=msg.tipo, id_origen=msg.id_origen, sec=msg.secuencia,
-                 id_mp=(msg.id_mp if msg.id_mp is not None else -1),
-                 id_mme=(msg.id_mme if msg.id_mme is not None else -1),
-                 n=len(msg.aceleraciones))
+                        # A) ENVIAR A PC (JSON)
+                        emit("RX", tipo=msg.tipo, id_origen=msg.id_origen, sec=msg.secuencia,
+                             id_mp=(msg.id_mp if msg.id_mp is not None else -1),
+                             id_mme=(msg.id_mme if msg.id_mme is not None else -1),
+                             n=len(msg.aceleraciones))
 
-            mesh_forward(msg)
+                        # B) LÓGICA INTERNA (MATCH)
+                        if msg.tipo == 4 and msg.id_mp is not None and msg.id_mme is not None:
+                            mme_seq[msg.id_mp] = (now_ms(), msg.id_mme, msg.aceleraciones)
+                            try_match(msg.id_mp)
+                        elif msg.tipo == 5 and msg.id_mp is not None:
+                            mp_seq[msg.id_mp] = (now_ms(), msg.aceleraciones)
+                            try_match(msg.id_mp)
+                        elif msg.tipo == 8 and msg.id_mp is not None:
+                            cleanup_mp(msg.id_mp)
 
-            if msg.tipo == 4 and msg.id_mp is not None and msg.id_mme is not None:
-                mme_seq[msg.id_mp] = (now_ms(), msg.id_mme, msg.aceleraciones)
-                try_match(msg.id_mp)
-            elif msg.tipo == 5 and msg.id_mp is not None:
-                mp_seq[msg.id_mp] = (now_ms(), msg.aceleraciones)
-                try_match(msg.id_mp)
-            elif msg.tipo == 8 and msg.id_mp is not None:
-                cleanup_mp(msg.id_mp)
+                        # C) REENVÍO (MESH)
+                        # El MMo ayuda a propagar mensajes importantes si es necesario
+                        should_forward = False
+                        if msg.tipo in (6, 7, 8): should_forward = True
+                        
+                        if should_forward:
+                            radio.send(msg_raw)
 
-        # 2. LECTURA USB CON DIAGNÓSTICO
+        # 3. LECTURA USB
         if uart.any():
-            # Encendemos un pixel en la esquina (0,0) para indicar que llega electricidad/datos
             display.set_pixel(0,0,9) 
             cmd = uart.readline()
             if cmd:
                 try:
                     cmd_str = cmd.decode("utf-8").strip()
                     if cmd_str:
-                        # Hacemos eco para verlo en terminal
-                        print("DEBUG_USB_RX: " + cmd_str)
+                        # Eco de depuración opcional
+                        # print("DEBUG_USB_RX: " + cmd_str)
                         handle_usb_command(cmd_str)
                 except Exception as e:
                     print("DEBUG_USB_ERR: " + str(e))
-            
             sleep(50)
-            display.set_pixel(0,0,0) # Apagamos el pixel
+            display.set_pixel(0,0,0)
 
         if button_a.was_pressed(): emit("DEBUG", assoc_count=len(mp_to_mme))
         sleep(20)

@@ -43,8 +43,16 @@ def enviar_mensaje(tipo, lista_datos=[]):
     datos_str = ""
     if len(lista_datos) > 0:
         datos_str = ":" + ":".join([str(x) for x in lista_datos])
+    
+    # Construimos el paquete
     paquete = "{}:{}:{}{}".format(tipo, MI_ID_PROPIO, _CONTADOR_SECUENCIA, datos_str)
     radio.send(paquete)
+    
+    # CORRECCIÓN: Nos añadimos al historial para no procesar nuestro propio eco si rebota
+    try:
+        historial.append((tipo, MI_ID_PROPIO, _CONTADOR_SECUENCIA))
+        if len(historial) > MAX_HISTORIAL: historial.pop(0)
+    except: pass
 
 def capturar_aceleraciones():
     data = []
@@ -62,6 +70,7 @@ ultimo_blink = 0
 blink_state = False
 
 while True:
+    # 1. RECIBIMOS EL PAQUETE CRUDO (RAW)
     msg_raw = radio.receive()
     
     if msg_raw:
@@ -72,35 +81,54 @@ while True:
                 origen = int(partes[1])
                 sec = int(partes[2])
                 
-                clave = (tipo, origen, sec)
-                if clave not in historial:
-                    historial.append(clave)
-                    if len(historial) > MAX_HISTORIAL: historial.pop(0)
+                # CORRECCIÓN: Si el mensaje lo envié yo mismo, lo ignoro totalmente
+                if origen != MI_ID_PROPIO:
                     
-                    if tipo == 6: # Confirmación
-                        if len(partes) > 3 and int(partes[3]) == MI_ID_PROPIO:
-                            if estado_actual == ESPERANDO_ASOCIACION:
-                                estado_actual = ESPERANDO_COMIDA
-                                esperando_confirmacion = False
-                                display.show(Image.YES)
-                                sleep(1000)
+                    clave = (tipo, origen, sec)
+                    if clave not in historial:
+                        historial.append(clave)
+                        if len(historial) > MAX_HISTORIAL: historial.pop(0)
+                        
+                        mensaje_para_mi = False
+                        
+                        # --- LÓGICA DE PROCESAMIENTO ---
+                        if tipo == 6: # Confirmación Asociación
+                            if len(partes) > 3 and int(partes[3]) == MI_ID_PROPIO:
+                                mensaje_para_mi = True
+                                if estado_actual == ESPERANDO_ASOCIACION:
+                                    estado_actual = ESPERANDO_COMIDA
+                                    esperando_confirmacion = False
+                                    display.show(Image.YES)
+                                    sleep(1000)
 
-                    elif tipo == 7: # Pedido Listo
-                        if len(partes) >= 6 and int(partes[4]) == MI_ID_PROPIO:
-                            if estado_actual == ESPERANDO_COMIDA:
-                                estado_actual = COMIDA_LISTA
-                                display.scroll("LISTO!")
-                                try: music.play(music.POWER_UP, wait=False)
-                                except: pass
-                    
-                    elif tipo == 8: # Apagado remoto (desde PC)
-                        if len(partes) > 3 and int(partes[3]) == MI_ID_PROPIO:
-                            # Solo mostramos la R si NO estábamos ya en reposo
-                            if estado_actual != ESPERANDO_ASOCIACION:
-                                estado_actual = ESPERANDO_ASOCIACION
-                                display.show("R")
-                                sleep(1000)
-        except: pass
+                        elif tipo == 7: # Pedido Listo
+                            # Estructura: 7:ORIGEN:SEC:ID_MC:ID_MP:ID_MME
+                            # ID_MP está en index 4
+                            if len(partes) >= 5 and int(partes[4]) == MI_ID_PROPIO:
+                                mensaje_para_mi = True
+                                if estado_actual == ESPERANDO_COMIDA:
+                                    estado_actual = COMIDA_LISTA
+                                    display.scroll("LISTO!")
+                                    try: music.play(music.POWER_UP, wait=False)
+                                    except: pass
+                        
+                        elif tipo == 8: # Apagado remoto
+                            # Estructura: 8:ORIGEN:SEC:ID_MP
+                            if len(partes) > 3 and int(partes[3]) == MI_ID_PROPIO:
+                                mensaje_para_mi = True
+                                # Solo actuamos si NO estamos ya reseteados
+                                if estado_actual != ESPERANDO_ASOCIACION:
+                                    estado_actual = ESPERANDO_ASOCIACION
+                                    display.show("R")
+                                    sleep(1000)
+
+                        # --- LÓGICA MESH (CORREGIDA) ---
+                        # Si no es para mí, y es un tipo importante, lo reenvío tal cual llegó.
+                        if not mensaje_para_mi and tipo in (4, 6, 7, 8):
+                            radio.send(msg_raw)
+
+        except Exception as e:
+            pass
 
     # --- MÁQUINA DE ESTADOS ---
     if estado_actual == ESPERANDO_ASOCIACION:
@@ -120,14 +148,15 @@ while True:
             if fuerza > UMBRAL_GOLPE or boton_a:
                 if boton_a: display.show("A")
                 
-                # Ráfaga para asegurar asociación
-                for _ in range(4):
+                # Ráfaga inicial
+                for _ in range(3):
                     enviar_mensaje(3, [MI_ID_PROPIO])
-                    sleep(5) 
+                    sleep(10) 
                 
                 sleep(100)
                 mis_datos = capturar_aceleraciones()
                 
+                # Enviamos datos de vibración
                 enviar_mensaje(5, [MI_ID_PROPIO] + mis_datos)
                 sleep(20)
                 enviar_mensaje(5, [MI_ID_PROPIO] + mis_datos)
@@ -145,7 +174,6 @@ while True:
 
     elif estado_actual == COMIDA_LISTA:
         now = running_time()
-        # Parpadeo de alarma
         if now - ultimo_blink > 300:
             blink_state = not blink_state
             ultimo_blink = now
@@ -162,16 +190,14 @@ while True:
 
         # --- APAGADO MANUAL (Botón A) ---
         if button_a.was_pressed():
-             # 1. Feedback Visual Inmediato
              display.show(Image.YES) 
-             try: pin0.write_digital(0) # Apagar motor/sonido
+             try: pin0.write_digital(0)
              except: pass
              
-             # 2. ENVIAR UNA SOLA VEZ
+             # Enviar mensaje DE APAGADO (Tipo 8)
              enviar_mensaje(8, [MI_ID_PROPIO])
              
-             # 3. Limpieza y Reinicio
              sleep(500)
              display.clear()
              estado_actual = ESPERANDO_ASOCIACION
-             sleep(500) # Pausa para evitar rebotes
+             sleep(500)

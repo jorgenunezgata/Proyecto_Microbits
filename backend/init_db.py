@@ -13,7 +13,7 @@ def init_data():
     # Si tus microbits tienen otros IDs, cámbialos aquí.
     try:
 
-        ID_REAL_MESA_1 = 8990
+        ID_REAL_MESA_1 = 2833
 
         # Insertamos: La Mesa Nº 1 tiene el Microbit ID_REAL_MESA_1
         cursor.execute("INSERT OR IGNORE INTO mesas (numero_mesa, id_mme) VALUES (?, ?)", (1, ID_REAL_MESA_1))
