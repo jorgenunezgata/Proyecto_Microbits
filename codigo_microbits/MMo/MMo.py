@@ -31,7 +31,6 @@ def enviar_mensaje(tipo, lista_datos=[]):
         datos_str = ":" + ":".join([str(x) for x in lista_datos])
     paquete = "{}:{}:{}{}".format(tipo, MI_ID_PROPIO, _CONTADOR_SECUENCIA, datos_str)
     radio.send(paquete)
-    # Nos añadimos al historial para no procesar nuestros propios ecos
     historial.append((tipo, MI_ID_PROPIO, _CONTADOR_SECUENCIA))
 
 class Mensaje:
@@ -78,10 +77,50 @@ def emit(evt, **fields):
     s += '}'
     print(s)
 
-# --- LÓGICA MATCH ---
+# ==========================================
+# ALGORITMO DTW (Dynamic Time Warping)
+# ==========================================
+
+# UMBRAL DTW: Cuanto más bajo, más estricto.
+# Prueba con 2000. Si cuesta mucho, sube a 3000 o 4000.
+DTW_THRESHOLD = 3500 
+
+# UMBRAL DE ENERGÍA: Diferencia mínima entre Max y Min para considerar que hubo golpe.
+# Si la mesa no supera esto (está quieta), ignoramos la comparación.
+MIN_ENERGY_THRESHOLD = 200 
+
+def centrar_onda(seq):
+    """Resta la media para eliminar gravedad/inclinación"""
+    if not seq: return []
+    promedio = sum(seq) // len(seq)
+    return [x - promedio for x in seq]
+
+def dtw_distance(s1, s2):
+    """Calcula la distancia DTW entre dos secuencias"""
+    n = len(s1)
+    m = len(s2)
+    if n == 0 or m == 0: return 999999
+    
+    # Matriz de costes (usamos una lista de listas)
+    # Inicializamos con infinito
+    dtw = [[999999] * (m + 1) for _ in range(n + 1)]
+    dtw[0][0] = 0
+    
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            cost = abs(s1[i-1] - s2[j-1])
+            # Tomamos el mínimo de los vecinos (inserción, borrado, match)
+            minim = dtw[i-1][j]
+            if dtw[i][j-1] < minim: minim = dtw[i][j-1]
+            if dtw[i-1][j-1] < minim: minim = dtw[i-1][j-1]
+            
+            dtw[i][j] = cost + minim
+            
+    return dtw[n][m]
+
+# --- LÓGICA DE COINCIDENCIA ---
 GRUPO_RADIO = 7
-MATCH_WINDOW_MS = 3000
-SIM_THRESHOLD_BLOCKS = 2000
+MATCH_WINDOW_MS = 3000 # 3 segundos máx de diferencia
 
 def now_ms(): return running_time()
 
@@ -89,45 +128,34 @@ mp_seq = {}
 mme_seq = {}    
 mp_to_mme = {}  
 
-def compress_blocks(seq, blocks=4):
-    if not seq: return []
-    n = len(seq)
-    if n < blocks: return seq[:]
-    out = []
-    for b in range(blocks):
-        start = (b * n) // blocks
-        end = ((b + 1) * n) // blocks
-        if end <= start: end = start + 1
-        s = 0; c = 0; i = start
-        while i < end and i < n:
-            s += seq[i]; c += 1; i += 1
-        out.append(s // c if c > 0 else 0)
-    return out
-
-def score_blocks(a4, b4):
-    if not a4 or not b4: return 10**9
-    n = min(len(a4), len(b4))
-    if n == 0: return 10**9
-    s = 0
-    for i in range(n): s += abs(a4[i] - b4[i])
-    return s // n
-
 def try_match(id_mp):
     if id_mp not in mp_seq or id_mp not in mme_seq: return
+    
     t_mp, seq_mp = mp_seq[id_mp]
     t_mme, id_mme, seq_mme = mme_seq[id_mp]
     
-    # Si ha pasado mucho tiempo entre una señal y otra, descartar
+    # 1. Chequeo de Tiempo
     if abs(t_mp - t_mme) > MATCH_WINDOW_MS: return
 
-    mp4 = compress_blocks(seq_mp, 4)
-    mme4 = compress_blocks(seq_mme, 4)
-    score = score_blocks(mp4, mme4)
-    emit("MATCH_TRY", id_mp=id_mp, id_mme=id_mme, score=score, thr=SIM_THRESHOLD_BLOCKS)
+    # 2. Chequeo de Energía (¡NUEVO!)
+    # Si la mesa está plana (ruido < 300), no permitimos match, aunque las formas coincidan en silencio.
+    rango_dinamico_mme = max(seq_mme) - min(seq_mme)
+    if rango_dinamico_mme < MIN_ENERGY_THRESHOLD:
+        emit("MATCH_REJECT", reason="low_energy", id_mme=id_mme, energy=rango_dinamico_mme)
+        return
 
-    if score <= SIM_THRESHOLD_BLOCKS:
+    # 3. Preprocesado (Centrar Ondas)
+    # Importante para que DTW compare formas y no alturas absolutas
+    s1 = centrar_onda(seq_mp)
+    s2 = centrar_onda(seq_mme)
+
+    # 4. Cálculo DTW
+    score = dtw_distance(s1, s2)
+    
+    emit("MATCH_TRY", id_mp=id_mp, id_mme=id_mme, score=score, thr=DTW_THRESHOLD)
+
+    if score <= DTW_THRESHOLD:
         mp_to_mme[id_mp] = id_mme
-        # Enviamos confirmación (Tipo 6) al MP
         enviar_mensaje(6, [id_mp])
         emit("ASSOC_OK", id_mp=id_mp, id_mme=id_mme, score=score)
         display.show(Image.YES); sleep(300); display.show(Image.TARGET)
@@ -139,26 +167,19 @@ def cleanup_mp(id_mp):
         mp_to_mme.pop(id_mp, None)
         emit("ASSOC_CLEAR", id_mp=id_mp, id_mme=old)
 
-# En MMo.py
-
 def handle_usb_command(cmd_str):
     if not cmd_str.startswith("CMD:SEND7:"): return
     parts = cmd_str.split(":")
-    
-    # CAMBIO: Ahora esperamos 6 partes (CMD, SEND7, MC, MP, MESA, PEDIDO)
-    if len(parts) != 6:
-        emit("DEBUG_FAIL", reason="length_error", len=len(parts))
+    if len(parts) != 6: # CMD:SEND7:MC:MP:MESA:PEDIDO
         return
 
     try:
         id_mc = int(parts[2])
         id_mp = int(parts[3]) 
         id_mme = int(parts[4])
-        num_pedido = int(parts[5]) # <--- NUEVO DATO
+        n_ped = int(parts[5])
 
-        # Enviamos Tipo 7 con 4 datos: [MC, MP, MESA, PEDIDO]
-        enviar_mensaje(7, [id_mc, id_mp, id_mme, num_pedido])
-        
+        enviar_mensaje(7, [id_mc, id_mp, id_mme, n_ped])
         emit("SEND7_CMD_OK", target=id_mp)
         display.show("7"); sleep(500); display.show(Image.TARGET)
     except Exception as e:
@@ -171,30 +192,24 @@ def main():
     emit("MMO_READY", grupo=GRUPO_RADIO)
 
     while True:
-        # 1. RECEPCIÓN RAW
         msg_raw = radio.receive()
         
         if msg_raw:
             msg = parsear_raw(msg_raw)
             if msg:
-                # 2. FILTRO DE ECO Y DUPLICADOS
-                # Si soy yo mismo el origen, ignorar
                 if msg.id_origen != MI_ID_PROPIO:
                     
                     clave = (msg.tipo, msg.id_origen, msg.secuencia)
                     
-                    # Si ya lo vi, no hago NADA (ni reenvío, ni emito al PC)
                     if clave not in historial:
                         historial.append(clave)
                         if len(historial) > MAX_HISTORIAL: historial.pop(0)
 
-                        # A) ENVIAR A PC (JSON)
                         emit("RX", tipo=msg.tipo, id_origen=msg.id_origen, sec=msg.secuencia,
                              id_mp=(msg.id_mp if msg.id_mp is not None else -1),
                              id_mme=(msg.id_mme if msg.id_mme is not None else -1),
                              n=len(msg.aceleraciones))
 
-                        # B) LÓGICA INTERNA (MATCH)
                         if msg.tipo == 4 and msg.id_mp is not None and msg.id_mme is not None:
                             mme_seq[msg.id_mp] = (now_ms(), msg.id_mme, msg.aceleraciones)
                             try_match(msg.id_mp)
@@ -204,27 +219,20 @@ def main():
                         elif msg.tipo == 8 and msg.id_mp is not None:
                             cleanup_mp(msg.id_mp)
 
-                        # C) REENVÍO (MESH)
-                        # El MMo ayuda a propagar mensajes importantes si es necesario
+                        # Reenvío
                         should_forward = False
                         if msg.tipo in (6, 7, 8): should_forward = True
-                        
                         if should_forward:
                             radio.send(msg_raw)
 
-        # 3. LECTURA USB
         if uart.any():
             display.set_pixel(0,0,9) 
             cmd = uart.readline()
             if cmd:
                 try:
                     cmd_str = cmd.decode("utf-8").strip()
-                    if cmd_str:
-                        # Eco de depuración opcional
-                        # print("DEBUG_USB_RX: " + cmd_str)
-                        handle_usb_command(cmd_str)
-                except Exception as e:
-                    print("DEBUG_USB_ERR: " + str(e))
+                    if cmd_str: handle_usb_command(cmd_str)
+                except: pass
             sleep(50)
             display.set_pixel(0,0,0)
 
