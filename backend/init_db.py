@@ -34,7 +34,7 @@ def init_data():
 
         # 3. REGISTRAR TURNO (Simulamos que Juan ficha con el Microbit del Camarero)
         # IMPORTANTE: Cambia 1205 por el ID REAL que te salga en tu Microbit MC
-        ID_REAL_MC = 1205 
+        ID_REAL_MC = 1077 
         fecha_hoy = "2023-10-27" # O la fecha actual
         hora_ahora = "09:00:00"
         

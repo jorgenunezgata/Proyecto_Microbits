@@ -17,12 +17,18 @@ def obtener_id_unico():
 class Mensaje:
     def __init__(self, tipo, id_origen, secuencia, info):
         self.tipo = int(tipo); self.id_origen = int(id_origen); self.secuencia = int(secuencia)
-        self.id_mc = None; self.id_mp = None; self.id_mme = None
+        self.id_mc = None; self.id_mp = None; self.id_mme = None; 
+        self.num_pedido = None # <--- Nueva propiedad
         try:
-            # MC solo necesita parsear bien el Tipo 7 (Pedido Listo) y 8 (Recogido)
             if self.tipo == 7:
+                # Ahora esperamos 4 datos: MC, MP, MME, PEDIDO
                 if len(info) >= 3:
                     self.id_mc = info[0]; self.id_mp = info[1]; self.id_mme = info[2]
+                if len(info) >= 4:
+                    self.num_pedido = info[3] # <--- Lo guardamos
+                else:
+                    # Si llega un mensaje antiguo sin número, usamos el ID como fallback
+                    self.num_pedido = self.id_mp 
             elif self.tipo == 8:
                 if len(info) >= 1: self.id_mp = info[0]
         except: pass
@@ -91,23 +97,35 @@ while True:
                 
                 # --- PROCESAMIENTO ---
                 if msg.tipo == 7:
-                    # Pedido Listo: 7:ID_MC:ID_MP:ID_MME
+                    # Pedido Listo
                     if msg.id_mc == MI_ID_PROPIO:
                         es_para_mi = True
-                        pedido_pendiente = msg.id_mp
+                        
+                        # GUARDAMOS DOS COSAS DISTINTAS:
+                        # 1. El ID del hardware para comparar cuando llegue el "Recogido" (Tipo 8)
+                        pedido_pendiente = msg.id_mp 
+                        
+                        # 2. El Número Visual para mostrar en pantalla
+                        # Si msg.num_pedido existe lo usamos, si no, usamos el ID
+                        numero_visual = msg.num_pedido if msg.num_pedido is not None else msg.id_mp
+                        
                         mesa_pendiente = msg.id_mme
-                        # Aviso visual/sonoro
+                        
+                        # Aviso visual
                         for _ in range(4):
                             display.show(Image.DIAMOND); sleep(150)
                             display.show(Image.DIAMOND_SMALL); sleep(150)
+                        
                         display.scroll("MESA " + str(mesa_pendiente))
-                        display.scroll("PEDIDO " + str(pedido_pendiente))
+                        # AQUI ESTÁ EL CAMBIO VISUAL:
+                        display.scroll("PEDIDO " + str(numero_visual))
 
                 elif msg.tipo == 8:
-                    # Pedido Recogido (Apagado): 8:ID_MP
-                    # Si coincide con el que tengo pendiente, lo borro
+                    # Pedido Recogido
+                    # Aquí seguimos comparando con pedido_pendiente (que es el ID Hardware del MP)
+                    # porque el mensaje tipo 8 lo envía el MP y él solo sabe su ID, no su número de pedido.
                     if pedido_pendiente is not None and msg.id_mp == pedido_pendiente:
-                        es_para_mi = True # (Opcional, en realidad el 8 siempre interesa reenviarlo para que llegue al MMo)
+                        es_para_mi = True
                         pedido_pendiente = None
                         mesa_pendiente = None
                         display.show(Image.YES); sleep(1000); display.show(Image.HAPPY)

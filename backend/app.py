@@ -175,9 +175,8 @@ def order_ready():
 
     # 3. Construir comando correcto para el USB
     # El MMo espera: CMD:SEND7:ID_MC:DESTINO:ID_MESA
-    # IMPORTANTE: En 'DESTINO' ponemos id_mp_real, NO el numero de pedido.
-    
-    cmd = f"CMD:SEND7:{id_mc}:{id_mp_real}:{mesa_id}"
+
+    cmd = f"CMD:SEND7:{id_mc}:{id_mp_real}:{mesa_id}:{o_num}"
     
     print(f"[Backend] Enviando aviso radio a MP {id_mp_real} (Pedido {o_num})")
     serial_mgr.send_line(cmd)

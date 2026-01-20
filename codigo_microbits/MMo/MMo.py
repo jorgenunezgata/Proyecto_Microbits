@@ -139,11 +139,14 @@ def cleanup_mp(id_mp):
         mp_to_mme.pop(id_mp, None)
         emit("ASSOC_CLEAR", id_mp=id_mp, id_mme=old)
 
+# En MMo.py
+
 def handle_usb_command(cmd_str):
     if not cmd_str.startswith("CMD:SEND7:"): return
     parts = cmd_str.split(":")
-    # Esperamos: CMD:SEND7:ID_MC:ID_MP:ID_MESA
-    if len(parts) != 5:
+    
+    # CAMBIO: Ahora esperamos 6 partes (CMD, SEND7, MC, MP, MESA, PEDIDO)
+    if len(parts) != 6:
         emit("DEBUG_FAIL", reason="length_error", len=len(parts))
         return
 
@@ -151,9 +154,10 @@ def handle_usb_command(cmd_str):
         id_mc = int(parts[2])
         id_mp = int(parts[3]) 
         id_mme = int(parts[4])
+        num_pedido = int(parts[5]) # <--- NUEVO DATO
 
-        # Enviamos Tipo 7 (Pedido Listo)
-        enviar_mensaje(7, [id_mc, id_mp, id_mme])
+        # Enviamos Tipo 7 con 4 datos: [MC, MP, MESA, PEDIDO]
+        enviar_mensaje(7, [id_mc, id_mp, id_mme, num_pedido])
         
         emit("SEND7_CMD_OK", target=id_mp)
         display.show("7"); sleep(500); display.show(Image.TARGET)
