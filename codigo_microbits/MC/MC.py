@@ -1,12 +1,17 @@
 from microbit import *
 import radio
 import machine
-import music  # <--- IMPORTANTE: Necesario para el sonido
+import music
 
 MI_ID_PROPIO = 0
 _CONTADOR_SECUENCIA = 0
 MAX_HISTORIAL = 20
 historial = []
+
+# --- CONFIGURACIÓN DE TIEMPOS ---
+# Tiempo en milisegundos para volver a pitar si no se ha recogido
+INTERVALO_RECORDATORIO = 20000  # 20 segundos (Ajusta esto a tu gusto)
+ultimo_aviso_tiempo = 0
 
 def obtener_id_unico():
     id_bytes = machine.unique_id()
@@ -58,7 +63,7 @@ def parsear_raw(paquete_raw):
         return Mensaje(tipo, origen, secuencia, info)
     except: return None
 
-# VARIABLES GLOBALES
+# VARIABLES DE ESTADO
 pedido_pendiente = None  
 mesa_pendiente = None    
 
@@ -68,16 +73,15 @@ print("MI ID ES:", MI_ID_PROPIO)
 display.show(Image.HAPPY)
 
 while True:
-    # --- VER ID CON BOTÓN B (Bloqueante) ---
+    # --- VER ID CON BOTÓN B ---
     if button_b.was_pressed():
         display.scroll("C:" + str(MI_ID_PROPIO))
-    # ---------------------------------------
+    # --------------------------
 
     msg_raw = radio.receive()
     
     if msg_raw:
         msg = parsear_raw(msg_raw)
-        
         if msg:
             clave = (msg.tipo, msg.id_origen, msg.secuencia)
             if clave in historial:
@@ -88,7 +92,7 @@ while True:
 
                 es_para_mi = False
                 
-                # --- TIPO 7: PEDIDO LISTO ---
+                # --- LLEGA PEDIDO (TIPO 7) ---
                 if msg.tipo == 7:
                     if msg.id_mc == MI_ID_PROPIO:
                         es_para_mi = True
@@ -96,12 +100,13 @@ while True:
                         numero_visual = msg.num_pedido if msg.num_pedido is not None else msg.id_mp
                         mesa_pendiente = msg.id_mme
                         
-                        # --- NUEVO: SONIDO DE AVISO ---
+                        # Guardamos el momento del aviso para el temporizador
+                        ultimo_aviso_tiempo = running_time()
+
+                        # Sonido Inicial (Ding Dong)
                         try: music.play(music.BA_DING, wait=False)
                         except: pass
-                        # ------------------------------
                         
-                        # Aviso visual (Parpadeo)
                         for _ in range(4):
                             display.show(Image.DIAMOND); sleep(150)
                             display.show(Image.DIAMOND_SMALL); sleep(150)
@@ -109,7 +114,7 @@ while True:
                         display.scroll("MESA " + str(mesa_pendiente))
                         display.scroll("PEDIDO " + str(numero_visual))
 
-                # --- TIPO 8: PEDIDO RECOGIDO ---
+                # --- LLEGA CONFIRMACIÓN DE RECOGIDA (TIPO 8) ---
                 elif msg.tipo == 8:
                     if pedido_pendiente is not None and msg.id_mp == pedido_pendiente:
                         es_para_mi = True
@@ -127,7 +132,23 @@ while True:
                     if should_forward:
                         radio.send(msg_raw)
 
-    if pedido_pendiente is not None: display.show("!") 
-    else: display.show(Image.HAPPY)
+    # --- LÓGICA DE RECORDATORIO ---
+    if pedido_pendiente is not None:
+        display.show("!")
+        
+        # Comprobamos si ha pasado el tiempo límite
+        if running_time() - ultimo_aviso_tiempo > INTERVALO_RECORDATORIO:
+            # ¡ALARMA DE RECORDATORIO!
+            # Usamos un sonido diferente (JUMP_UP) para que se note la urgencia
+            try: music.play(music.JUMP_UP, wait=False)
+            except: pass
+            
+            # Reseteamos el contador para que vuelva a sonar en otros 20 segs
+            ultimo_aviso_tiempo = running_time()
+            
+            # Opcional: Volver a mostrar info
+            # display.scroll(str(mesa_pendiente), wait=False) 
+    else:
+        display.show(Image.HAPPY)
     
     sleep(100)
