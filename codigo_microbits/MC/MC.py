@@ -5,7 +5,7 @@ import music
 
 MI_ID_PROPIO = 0
 _CONTADOR_SECUENCIA = 0
-MAX_HISTORIAL = 20
+MAX_HISTORIAL = 100
 historial = []
 
 # --- CONFIGURACIÓN DE TIEMPOS ---
