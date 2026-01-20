@@ -13,6 +13,37 @@ class StateController:
     # -------------------
     # LECTURA DE DATOS (GET)
     # -------------------
+
+    def get_free_waiters(self):
+        """Devuelve lista de camareros que están trabajando y NO tienen pedidos activos"""
+        db = get_db()
+        cursor = db.cursor()
+
+        # 1. Obtener todos los camareros con turno abierto (trabajando ahora)
+        cursor.execute("""
+            SELECT t.id_mc, c.nombre 
+            FROM turnos_mc t
+            JOIN camareros c ON t.dni_camarero = c.dni
+            WHERE t.hora_fin IS NULL
+        """)
+        working = cursor.fetchall() # Lista de filas (id_mc, nombre)
+
+        # 2. Obtener los ID de camareros que están ocupados (tienen pedido sin recoger)
+        cursor.execute("""
+            SELECT DISTINCT id_mc FROM pedidos 
+            WHERE id_mc IS NOT NULL AND hora_recogida IS NULL
+        """)
+        busy_rows = cursor.fetchall()
+        busy_ids = [row["id_mc"] for row in busy_rows]
+
+        # 3. Filtrar: Solo devolvemos los que NO están en la lista de ocupados
+        disponibles = []
+        for w in working:
+            if w["id_mc"] not in busy_ids:
+                disponibles.append(f"{w['id_mc']} ({w['nombre']})")
+        
+        return disponibles
+
     def get_tables_with_orders(self):
         """
         Devuelve la estructura completa para la Interfaz:

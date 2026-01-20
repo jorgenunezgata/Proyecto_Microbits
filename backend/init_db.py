@@ -30,6 +30,23 @@ def init_data():
         ]
         cursor.executemany("INSERT OR IGNORE INTO camareros (dni, nombre) VALUES (?, ?)", camareros)
 
+        # ... (código anterior de mesas y camareros) ...
+
+        # 3. REGISTRAR TURNO (Simulamos que Juan ficha con el Microbit del Camarero)
+        # IMPORTANTE: Cambia 1205 por el ID REAL que te salga en tu Microbit MC
+        ID_REAL_MC = 1205 
+        fecha_hoy = "2023-10-27" # O la fecha actual
+        hora_ahora = "09:00:00"
+        
+        # Insertamos turno activo (hora_fin es NULL)
+        cursor.execute("""
+            INSERT INTO turnos_mc (id_mc, dni_camarero, fecha, hora_inicio)
+            VALUES (?, ?, ?, ?)
+        """, (ID_REAL_MC, "12345678A", fecha_hoy, hora_ahora))
+
+        db.commit()
+        print(f"Turno iniciado para Juan con MC {ID_REAL_MC}")
+
         db.commit()
         print("Datos iniciales insertados: 10 Mesas y 3 Camareros.")
         

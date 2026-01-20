@@ -190,5 +190,10 @@ def debug_recogido():
     controller.pickup_order(int(d["id_mp"]))
     return jsonify({"status": "simulated_pickup"})
 
+@app.get("/waiters/free")
+def get_free_waiters_api():
+    lista = controller.get_free_waiters()
+    return jsonify(lista)
+
 if __name__ == "__main__":
     app.run(port=5000, debug=True, use_reloader=False)

@@ -210,12 +210,31 @@ class Interfaz:
                                     self.msg_estado.setText(f"Pedido {p} asignado a MP {mp}")
 
                     elif self.click_en(pt, self.btn_listo):
+                        # 1. Pedimos primero el número de pedido
                         p = pedir_input(self.win, "Nº Pedido LISTO:")
+                        
                         if p:
-                            mc = pedir_input(self.win, "ID Camarero (MC):")
-                            if mc:
-                                if api_post("/orders/ready", {"order_number": int(p), "id_mc": int(mc)}):
-                                    self.msg_estado.setText(f"Aviso enviado a Camarero {mc}")
+                            # 2. Consultamos a la API quién está libre
+                            try:
+                                r = requests.get(API_BASE + "/waiters/free", timeout=1)
+                                libres = r.json() # Recibimos lista ej: ["1205 (Juan)"]
+                            except:
+                                libres = []
+
+                            if not libres:
+                                # Si no hay nadie, mostramos aviso (reutilizando pedir_input como alerta)
+                                pedir_input(self.win, "¡NO HAY CAMAREROS LIBRES!\nPresiona Enter", es_numero=False)
+                            else:
+                                # 3. Mostramos los libres en el mensaje
+                                msg_waiters = "IDs Libres:\n" + "\n".join(libres)
+                                mc_input = pedir_input(self.win, f"Escribe ID Camarero:\n{msg_waiters}")
+                                
+                                # Si el usuario escribió algo, lo enviamos
+                                if mc_input:
+                                    # Limpiamos el input por si escribió "1205 (Juan)" o solo "1205"
+                                    mc_id_limpio = mc_input.split(" ")[0] 
+                                    if api_post("/orders/ready", {"order_number": int(p), "id_mc": int(mc_id_limpio)}):
+                                        self.msg_estado.setText(f"Aviso enviado a MC {mc_id_limpio}")
 
                     elif self.click_en(pt, self.btn_refresh):
                         self.msg_estado.setText("Refrescando...")
