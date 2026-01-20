@@ -1,6 +1,7 @@
 from microbit import *
 import radio
 import machine
+import music  # <--- IMPORTANTE: Necesario para el sonido
 
 MI_ID_PROPIO = 0
 _CONTADOR_SECUENCIA = 0
@@ -67,10 +68,10 @@ print("MI ID ES:", MI_ID_PROPIO)
 display.show(Image.HAPPY)
 
 while True:
-    # --- NUEVO: VER ID CON BOTÓN B ---
+    # --- VER ID CON BOTÓN B (Bloqueante) ---
     if button_b.was_pressed():
         display.scroll("C:" + str(MI_ID_PROPIO))
-    # ---------------------------------
+    # ---------------------------------------
 
     msg_raw = radio.receive()
     
@@ -87,6 +88,7 @@ while True:
 
                 es_para_mi = False
                 
+                # --- TIPO 7: PEDIDO LISTO ---
                 if msg.tipo == 7:
                     if msg.id_mc == MI_ID_PROPIO:
                         es_para_mi = True
@@ -94,6 +96,12 @@ while True:
                         numero_visual = msg.num_pedido if msg.num_pedido is not None else msg.id_mp
                         mesa_pendiente = msg.id_mme
                         
+                        # --- NUEVO: SONIDO DE AVISO ---
+                        try: music.play(music.BA_DING, wait=False)
+                        except: pass
+                        # ------------------------------
+                        
+                        # Aviso visual (Parpadeo)
                         for _ in range(4):
                             display.show(Image.DIAMOND); sleep(150)
                             display.show(Image.DIAMOND_SMALL); sleep(150)
@@ -101,6 +109,7 @@ while True:
                         display.scroll("MESA " + str(mesa_pendiente))
                         display.scroll("PEDIDO " + str(numero_visual))
 
+                # --- TIPO 8: PEDIDO RECOGIDO ---
                 elif msg.tipo == 8:
                     if pedido_pendiente is not None and msg.id_mp == pedido_pendiente:
                         es_para_mi = True
@@ -108,6 +117,7 @@ while True:
                         mesa_pendiente = None
                         display.show(Image.YES); sleep(1000); display.show(Image.HAPPY)
 
+                # --- REENVÍO (MESH) ---
                 if msg.id_origen != MI_ID_PROPIO:
                     should_forward = False
                     if msg.tipo in (3, 4, 5, 6): should_forward = True
