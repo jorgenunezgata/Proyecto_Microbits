@@ -4,8 +4,6 @@ import machine
 
 MI_ID_PROPIO = 0 
 _CONTADOR_SECUENCIA = 0
-
-# --- GESTIÓN DE MEMORIA ---
 MAX_HISTORIAL = 20
 historial = []
 
@@ -48,10 +46,8 @@ def enviar_mensaje(tipo, lista_datos=[]):
     if len(lista_datos) > 0: datos_str = ":" + ":".join([str(x) for x in lista_datos])
     paquete = "{}:{}:{}{}".format(tipo, MI_ID_PROPIO, _CONTADOR_SECUENCIA, datos_str)
     radio.send(paquete)
-    # Añadir al historial lo que enviamos nosotros
     historial.append((tipo, MI_ID_PROPIO, _CONTADOR_SECUENCIA))
 
-# Helper para procesar el string crudo
 def parsear_raw(paquete_raw):
     try:
         partes = paquete_raw.split(":")
@@ -85,44 +81,35 @@ def main():
     display.show(Image.TARGET) 
 
     while True:
+        # --- NUEVO: VER ID CON BOTÓN B ---
         if button_b.was_pressed():
-            display.scroll(str(MI_ID_PROPIO))
-            display.show(Image.TARGET)
+            display.scroll("M:" + str(MI_ID_PROPIO), wait=False)
+        # ---------------------------------
 
-        # 1. LEEMOS EL DATO CRUDO
         msg_raw = radio.receive()
         if not msg_raw:
             sleep(20)
             continue
             
-        # 2. Convertimos a Objeto para lógica interna
         msg = parsear_raw(msg_raw)
         if not msg: continue
 
-        # 3. FILTRO DE MEMORIA (Evita procesar duplicados)
         clave = (msg.tipo, msg.id_origen, msg.secuencia)
         if clave in historial: continue
         historial.append(clave)
         if len(historial) > MAX_HISTORIAL: historial.pop(0)
 
-        # 4. REENVÍO (MESH) - CORREGIDO
-        # Si no soy el origen, y es un mensaje de red (3,6,7,8), reenvío el RAW original
         if msg.id_origen != MI_ID_PROPIO:
             if msg.tipo in (3, 6, 7, 8):
-                radio.send(msg_raw) # Reenviamos exactamente lo que llegó
+                radio.send(msg_raw) 
 
-        # 5. LÓGICA PROPIA (Solo reacciona al Tipo 3 - Solicitud de MP)
         if msg.tipo == 3:
             if msg.id_mp is not None:
                 now = running_time()
-                # Cooldown para no saturar si el MP manda ráfaga
                 if now - last_assoc_ms > COOLDOWN_MS:
                     last_assoc_ms = now
-                    # Medimos nuestra vibración
                     vib = capturar_aceleraciones()
-                    # Enviamos nuestra info al MMo (Tipo 4)
                     enviar_mensaje(4, [MI_ID_PROPIO, msg.id_mp] + vib)
-                    
                     display.show("4"); sleep(250); display.show(Image.TARGET)
 
         sleep(20)
