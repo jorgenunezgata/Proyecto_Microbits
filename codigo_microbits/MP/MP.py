@@ -10,12 +10,13 @@ _CONTADOR_SECUENCIA = 0
 MAX_HISTORIAL = 20
 historial = []
 
-# Estados
+# --- ESTADOS DEL SISTEMA ---
+EN_REPOSO = 3           # <--- NUEVO ESTADO INICIAL
 ESPERANDO_ASOCIACION = 0
 ESPERANDO_COMIDA = 1
 COMIDA_LISTA = 2
 
-estado_actual = ESPERANDO_ASOCIACION
+estado_actual = EN_REPOSO # <--- Empezamos dormidos
 esperando_confirmacion = False
 tiempo_inicio_asociacion = 0
 aviso_contacto_mostrado = False
@@ -68,10 +69,16 @@ ultimo_blink = 0
 blink_state = False
 
 while True:
-    # --- NUEVO: VER ID SIN REINICIAR (Botón B) ---
+    # --- LOGICA BOTÓN B: VER ID Y DESPERTAR ---
     if button_b.was_pressed():
+        # 1. Mostramos ID (Bloqueante)
         display.scroll(str(MI_ID_PROPIO))
-    # ---------------------------------------------
+        
+        # 2. Si estábamos dormidos, despertamos
+        if estado_actual == EN_REPOSO:
+            estado_actual = ESPERANDO_ASOCIACION
+            display.show(Image.MUSIC_QUAVER)
+    # ------------------------------------------
 
     msg_raw = radio.receive()
     
@@ -112,8 +119,9 @@ while True:
                         elif tipo == 8: # Apagado remoto
                             if len(partes) > 3 and int(partes[3]) == MI_ID_PROPIO:
                                 mensaje_para_mi = True
-                                if estado_actual != ESPERANDO_ASOCIACION:
-                                    estado_actual = ESPERANDO_ASOCIACION
+                                # Si recibimos apagado remoto, vamos a REPOSO
+                                if estado_actual != EN_REPOSO:
+                                    estado_actual = EN_REPOSO
                                     display.show("R")
                                     sleep(1000)
 
@@ -123,16 +131,21 @@ while True:
         except Exception as e: pass
 
     # --- MÁQUINA DE ESTADOS ---
-    if estado_actual == ESPERANDO_ASOCIACION:
+    
+    if estado_actual == EN_REPOSO:
+        # Estado de bajo consumo / espera
+        display.show("-")
+        # Aquí NO leemos acelerómetro, por lo que no mandará mensajes "Quiero Asociarme"
+    
+    elif estado_actual == ESPERANDO_ASOCIACION:
         if esperando_confirmacion:
-            # --- NUEVO: CANCELAR ESPERA CON BOTÓN A ---
+            # Cancelar espera con botón A
             if button_a.was_pressed():
                 esperando_confirmacion = False
                 aviso_contacto_mostrado = False
-                display.show("X") # Feedback visual de cancelación
+                display.show("X") 
                 sleep(500)
                 display.show(Image.MUSIC_QUAVER)
-            # ------------------------------------------
             else:
                 delta = running_time() - tiempo_inicio_asociacion
                 if delta > 60000:
@@ -149,7 +162,6 @@ while True:
             if fuerza > UMBRAL_GOLPE or boton_a:
                 if boton_a: display.show("A")
                 
-                # Ráfaga inicial (Aumentada pausa a 50ms)
                 for _ in range(3):
                     enviar_mensaje(3, [MI_ID_PROPIO])
                     sleep(50) 
@@ -167,9 +179,10 @@ while True:
 
     elif estado_actual == ESPERANDO_COMIDA:
         display.show(Image.HAPPY)
+        # Aquí el botón A podía resetear, ahora mejor que vuelva a REPOSO si es un error
         if button_a.was_pressed():
             display.scroll("RESET")
-            estado_actual = ESPERANDO_ASOCIACION
+            estado_actual = EN_REPOSO
             esperando_confirmacion = False
 
     elif estado_actual == COMIDA_LISTA:
@@ -188,12 +201,16 @@ while True:
                 try: pin0.write_digital(0)
                 except: pass
 
+        # RECOGIDA MANUAL
         if button_a.was_pressed():
              display.show(Image.YES) 
              try: pin0.write_digital(0)
              except: pass
+             
              enviar_mensaje(8, [MI_ID_PROPIO])
+             
              sleep(500)
              display.clear()
-             estado_actual = ESPERANDO_ASOCIACION
+             # VOLVEMOS A DORMIR
+             estado_actual = EN_REPOSO
              sleep(500)
