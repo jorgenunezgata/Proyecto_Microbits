@@ -16,20 +16,37 @@ def api_post(path, data):
 
 def pedir_input(win, msg, es_numero=True):
     """Muestra un cuadro de diálogo sobre la ventana gráfica"""
-    overlay = Rectangle(Point(350, 200), Point(850, 350))
+    # --- CAMBIO: VENTANA MÁS GRANDE ---
+    # Aumentamos las dimensiones para que quepa la lista de camareros.
+    # Antes: (350, 200) a (850, 350). Ahora es más alta (de 100 a 500 en Y).
+    overlay = Rectangle(Point(300, 100), Point(900, 500))
     overlay.setFill("white"); overlay.setOutline("blue"); overlay.setWidth(2)
     overlay.draw(win)
     
-    txt = Text(Point(600, 240), msg); txt.setSize(14); txt.setStyle("bold"); txt.draw(win)
-    entry = Entry(Point(600, 290), 20); entry.setSize(12); entry.draw(win)
+    # Ajustamos la posición del texto para que esté centrado en el nuevo espacio
+    txt = Text(Point(600, 250), msg)
+    txt.setSize(12) # Un poco más pequeño por si la lista es larga
+    txt.setStyle("bold")
+    txt.draw(win)
     
-    instr = Text(Point(600, 330), "[Escribe y presiona ENTER para confirmar]"); instr.setSize(8); instr.setTextColor("gray"); instr.draw(win)
+    # Bajamos el cuadro de entrada para dejar sitio al texto de arriba
+    entry = Entry(Point(600, 430), 25)
+    entry.setSize(12)
+    entry.draw(win)
+    
+    # Bajamos las instrucciones
+    instr = Text(Point(600, 470), "[Escribe y presiona ENTER para confirmar]")
+    instr.setSize(9)
+    instr.setTextColor("gray")
+    instr.draw(win)
     
     while True:
         key = win.getKey()
         if key == "Return": break
             
     valor = entry.getText()
+    
+    # Limpiamos todo al terminar
     overlay.undraw(); txt.undraw(); entry.undraw(); instr.undraw()
     
     if es_numero and not valor.isdigit(): return None
@@ -222,16 +239,15 @@ class Interfaz:
                                 libres = []
 
                             if not libres:
-                                # Si no hay nadie, mostramos aviso (reutilizando pedir_input como alerta)
+                                # Si no hay nadie, mostramos aviso
                                 pedir_input(self.win, "¡NO HAY CAMAREROS LIBRES!\nPresiona Enter", es_numero=False)
                             else:
                                 # 3. Mostramos los libres en el mensaje
                                 msg_waiters = "IDs Libres:\n" + "\n".join(libres)
+                                # Esta ventana ahora es mucho más grande para que quepan todos
                                 mc_input = pedir_input(self.win, f"Escribe ID Camarero:\n{msg_waiters}")
                                 
-                                # Si el usuario escribió algo, lo enviamos
                                 if mc_input:
-                                    # Limpiamos el input por si escribió "1205 (Juan)" o solo "1205"
                                     mc_id_limpio = mc_input.split(" ")[0] 
                                     if api_post("/orders/ready", {"order_number": int(p), "id_mc": int(mc_id_limpio)}):
                                         self.msg_estado.setText(f"Aviso enviado a MC {mc_id_limpio}")
@@ -242,7 +258,7 @@ class Interfaz:
 
             except GraphicsError: break
             
-            # Sondeo cada 0.1s. Si te satura la terminal, cámbialo a 1.0
+            # Sondeo cada 0.1s.
             time.sleep(0.1)
 
 if __name__ == "__main__":

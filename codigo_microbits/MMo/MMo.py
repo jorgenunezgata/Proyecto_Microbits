@@ -83,11 +83,11 @@ def emit(evt, **fields):
 
 # UMBRAL DTW: Cuanto más bajo, más estricto.
 # Prueba con 2000. Si cuesta mucho, sube a 3000 o 4000.
-DTW_THRESHOLD = 3500 
+DTW_THRESHOLD = 4500 
 
 # UMBRAL DE ENERGÍA: Diferencia mínima entre Max y Min para considerar que hubo golpe.
 # Si la mesa no supera esto (está quieta), ignoramos la comparación.
-MIN_ENERGY_THRESHOLD = 200 
+MIN_ENERGY_THRESHOLD = 50 
 
 def centrar_onda(seq):
     """Resta la media para eliminar gravedad/inclinación"""
