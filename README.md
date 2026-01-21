@@ -1,93 +1,116 @@
-# proyecto-ISI
+# 🍽️ HitEat
 
+Este proyecto implementa un sistema distribuido de avisadores para restaurantes utilizando placas **BBC Micro:bit** comunicadas por radiofrecuencia (Red Mesh) y un servidor central en **Python**.
 
+El sistema permite la localización automática de clientes en mesas mediante detección de gestos (algoritmo DTW), gestión de pedidos en cocina y aviso a camareros mediante dispositivos *wearables*.
 
-## Getting started
+## 🚀 Características Principales
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+* **Red Mesh Descentralizada:** Comunicación robusta entre múltiples dispositivos Microbit con sistema de reenvío de mensajes y gestión de historial para evitar duplicados.
+* **Detección de Mesa por Gestos (DTW):** Algoritmo *Dynamic Time Warping* para asociar el avisador del cliente (MP) con la mesa (MMe) comparando patrones de vibración sincronizados.
+* **Interfaz Gráfica de Gestión:** Panel de control para el mostrador desarrollado en Python (`graphics.py`) conectado a una API REST (Flask).
+* **Gestión de Estados:** Base de datos SQLite para persistencia de pedidos, mesas, camareros y turnos.
+* **Notificaciones Inteligentes:** Avisos visuales y sonoros para los camareros, con recordatorios automáticos si un pedido no se recoge.
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+## 🛠️ Arquitectura del Sistema
 
-## Add your files
+### Hardware (Microbits)
+El sistema utiliza 4 roles de Microbit funcionando simultáneamente:
+1.  **MMo (Microbit Mostrador):** Gateway que conecta la red de radio con el servidor PC vía Serial/USB.
+2.  **MP (Microbit Pedido):** Dispositivo que lleva el cliente. Detecta golpes y recibe avisos.
+3.  **MMe (Microbit Mesa):** Instalado en cada mesa. Escucha vibraciones para la asociación.
+4.  **MC (Microbit Camarero):** Wearable del camarero. Recibe avisos de pedidos listos.
 
-- [ ] [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-- [ ] [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+### Diagrama de Comunicación
 
+```text
+      [CLIENTE]              [CAMARERO]
+          |                      ^
+      (Golpe)                (Aviso)
+          v                      |
+    +-----------+          +-----------+
+    |    MP     |  < - - > |    MC     |
+    +-----------+          +-----------+
+          ^                      ^
+          : (Radio RF / Mesh)    :
+          v                      v
+    +-----------+          +-----------+
+    |    MMe    | - - - -> |    MMo    | <==USB==> [PC / SERVIDOR]
+    +-----------+          +-----------+              |
+       (Mesa)              (Mostrador)             [Base de Datos]
+                                                      |
+                                                   [Interfaz]
 ```
-cd existing_repo
-git remote add origin https://gitlab.eif.urjc.es/miriam/proyecto-isi.git
-git branch -M main
-git push -uf origin main
+
+## 📋 Requisitos e Instalación
+
+### 1. Clonar el repositorio
+```bash
+git clone [https://gitlab.eif.urjc.es/miriam/proyecto-isi.git]
+cd [proyecto-isi]
 ```
 
-## Integrate with your tools
+### 2. Activar el Entorno Virtual
+Este proyecto ya incluye un entorno virtual preconfigurado con todas las librerías necesarias (`flask`, `pyserial`, `requests`) y el archivo `graphics.py`. No es necesario instalar nada, solo activar el entorno:
 
-- [ ] [Set up project integrations](https://gitlab.eif.urjc.es/miriam/proyecto-isi/-/settings/integrations)
+**En Windows:**
+```bash
+.\src\backend\venv\Scripts\activate
+```
+*(Nota: Si tu carpeta de entorno se llama diferente, ajusta la ruta).*
 
-## Collaborate with your team
+**En macOS / Linux:**
+```bash
+source src/backend/venv/bin/activate
+```
 
-- [ ] [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-- [ ] [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-- [ ] [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-- [ ] [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-- [ ] [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+### 3. Flashear los Microbits
+Carga el código correspondiente (archivos `.py`) en cada placa utilizando [Python Editor for Microbit](https://python.microbit.org/):
+* `MP.py` → Avisadores de clientes.
+* `MMe.py` → Mesas.
+* `MC.py` → Camareros.
+* `MMo.py` → Gateway (conectado al PC).
 
-## Test and Deploy
+> **Nota:** Para verificar el ID único de cada dispositivo sin reiniciarlo, pulsa el **Botón B** en cualquier momento.
 
-Use the built-in continuous integration in GitLab.
+## ⚙️ Configuración y Ejecución
 
-- [ ] [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/)
-- [ ] [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-- [ ] [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-- [ ] [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-- [ ] [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
+### 1. Inicializar Base de Datos
+Crea las tablas e inserta los datos de prueba (mesas y camareros). Asegúrate de haber editado `init_db.py` con los IDs reales de tus Microbits si es necesario.
+```bash
+python src/backend/init_db.py
+```
 
-***
+### 2. Iniciar el Backend (Servidor)
+Asegúrate de que el **MMo** está conectado por USB. Si no lo tienes, para probarlo en modo simulación.
+```bash
+python src/backend/app.py
+```
 
-# Editing this README
+Sino (en linux, sino cambiar nombre del puerto al que corresponda):
+```bash
+python MICROBIT_PORT=/dev/ttyACM0 python3 app.py
+```
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+### 3. Iniciar la Interfaz de Mostrador
+En una nueva terminal (con el entorno activado):
+```bash
+python src/interfaz/interfaz_mostrador.py
+```
 
-## Suggestions for a good README
+## 📖 Guía de Uso
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+1.  **Inicio de Turno:** Enciende todos los Microbits. Pulsa el **Botón B** en los MPs para despertarlos del modo reposo (pasan de `-` a `♪`).
+2.  **Asignar Pedido:** En la interfaz, crea un pedido y asigna el ID del MP que le das al cliente.
+3.  **Asociación:** El cliente se sienta y golpea el MP contra la mesa. El sistema detecta la ubicación mediante DTW y actualiza la interfaz automáticamente.
+4.  **Cocina:** Cuando el pedido está listo, pulsa "PEDIDO LISTO" en la interfaz y selecciona un camarero libre.
+5.  **Entrega:** El MC del camarero suena y vibra. Al entregar la comida, el camarero pulsa el **Botón A** en el MP del cliente para finalizar el ciclo.
+6.  **Cambio de Mesa:** Si el cliente cambia de mesa, pulsa el **Botón A** en el MP (mientras espera comida) para reactivar la asociación y golpea en la nueva mesa.
 
-## Name
-Choose a self-explaining name for your project.
+## ✒️ Autores
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+* **Miriam Tirado Bueno**
+* **Jorge Núñez Gata**
+* **Pedro Cao Belinchón**
+* **Agustín Gino Viroga Bracco**
+* **Juan Ignacio Izquierdo Gallo**
