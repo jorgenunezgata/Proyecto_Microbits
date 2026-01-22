@@ -17,14 +17,17 @@ define {
 }
 
 process (pmp = 1)
-variables msg, v;
+variables msg = [tipo |-> 0], v = 0;
 {
 MP:
   while (TRUE) {
     if (mp_state = "IDLE") {
-      v := CHOOSE x \in VibVals: TRUE;
+      \* Usamos 'with' para que el model checker pruebe todos los valores de VibVals
+      with (x \in VibVals) {
+        v := x;
+      };
       Radio := Append(Radio, [tipo |-> 3, origen |-> ID_MP, payload |-> [id_mp |-> ID_MP]]);
-    MP_T5: \* Nueva etiqueta para evitar el error de asignación doble
+    MP_T5: 
       Radio := Append(Radio, [tipo |-> 5, origen |-> ID_MP, payload |-> [id_mp |-> ID_MP, vib |-> v]]);
       mp_state := "WAIT";
     } else if (mp_state = "WAIT" /\ Len(Radio) > 0) {
@@ -32,13 +35,13 @@ MP:
       Radio := Tail(Radio);
       if (msg.tipo = 6 /\ msg.payload.id_mp = ID_MP) {
         mp_state := "ASOCIADO";
-      }; \* Punto y coma necesario aquí para cerrar el if interno
-    }; \* Punto y coma necesario aquí para cerrar el else if
+      }; 
+    }; 
   }
 }
 
 process (pmme = 2)
-variables msg, v;
+variables msg = [tipo |-> 0], v = 0;
 {
 MMeLoop:
     while (TRUE) {
@@ -46,9 +49,11 @@ MMeLoop:
             msg := Head(Radio);
             Radio := Tail(Radio);
             if (msg.tipo = 3) {
-            MMe_Resp: \* Esta etiqueta soluciona el "Missing labels"
-                v := CHOOSE x \in VibVals: TRUE;
-                Radio := Append(Radio, [tipo |-> 4, origen |-> MMe,
+            MMe_Resp: 
+                with (x \in VibVals) {
+                    v := x;
+                };
+                Radio := Append(Radio, [tipo |-> 4, origen |-> MMe, 
                                         payload |-> [id_mp |-> ID_MP, id_mme |-> MMe, vib |-> v]]);
             };
         };
@@ -56,7 +61,7 @@ MMeLoop:
 }
 
 process (pmmo = 3)
-variables msg;
+variables msg = [tipo |-> 0];
 {
 MMoLoop:
     while (TRUE) {
@@ -69,10 +74,10 @@ MMoLoop:
                 buf5 := [id_mp |-> msg.payload.id_mp, vib |-> msg.payload.vib];
             };
 
-            if (buf4.id_mp = MP /\ buf5.id_mp = MP /\ buf4.vib = buf5.vib) {
-MMo_Confirm: \* Etiqueta necesaria para permitir el segundo cambio en Radio
+            if (buf4.id_mp = ID_MP /\ buf5.id_mp = ID_MP /\ buf4.vib = buf5.vib) {
+MMo_Confirm: 
                 assoc := MMe;
-                Radio := Append(Radio, [tipo |-> 6, origen |-> MMo, payload |-> [id_mp |-> MP]]);
+                Radio := Append(Radio, [tipo |-> 6, origen |-> MMo, payload |-> [id_mp |-> ID_MP]]);
                 buf4 := [id_mp |-> 0, vib |-> 0];
                 buf5 := [id_mp |-> 0, vib |-> 0];
             };
@@ -81,11 +86,12 @@ MMo_Confirm: \* Etiqueta necesaria para permitir el segundo cambio en Radio
 }
 }
 *)
+\* Reemplaza el bloque de traducción generado automáticamente por el nuevo al presionar CTRL+T
+=============================================================================
 \* BEGIN TRANSLATION
 \* Process variable msg of process pmp at line 20 col 11 changed to msg_
-\* Process variable v of process pmp at line 20 col 16 changed to v_
-\* Process variable msg of process pmme at line 41 col 11 changed to msg_p
-CONSTANT defaultInitValue
+\* Process variable v of process pmp at line 20 col 31 changed to v_
+\* Process variable msg of process pmme at line 44 col 11 changed to msg_p
 VARIABLES pc, Radio, mp_state, assoc, buf4, buf5
 
 (* define statement *)
@@ -105,20 +111,21 @@ Init == (* Global variables *)
         /\ buf4 = [id_mp |-> 0, vib |-> 0]
         /\ buf5 = [id_mp |-> 0, vib |-> 0]
         (* Process pmp *)
-        /\ msg_ = defaultInitValue
-        /\ v_ = defaultInitValue
+        /\ msg_ = [tipo |-> 0]
+        /\ v_ = 0
         (* Process pmme *)
-        /\ msg_p = defaultInitValue
-        /\ v = defaultInitValue
+        /\ msg_p = [tipo |-> 0]
+        /\ v = 0
         (* Process pmmo *)
-        /\ msg = defaultInitValue
+        /\ msg = [tipo |-> 0]
         /\ pc = [self \in ProcSet |-> CASE self = 1 -> "MP"
                                         [] self = 2 -> "MMeLoop"
                                         [] self = 3 -> "MMoLoop"]
 
 MP == /\ pc[1] = "MP"
       /\ IF mp_state = "IDLE"
-            THEN /\ v_' = (CHOOSE x \in VibVals: TRUE)
+            THEN /\ \E x \in VibVals:
+                      v_' = x
                  /\ Radio' = Append(Radio, [tipo |-> 3, origen |-> ID_MP, payload |-> [id_mp |-> ID_MP]])
                  /\ pc' = [pc EXCEPT ![1] = "MP_T5"]
                  /\ UNCHANGED << mp_state, msg_ >>
@@ -155,7 +162,8 @@ MMeLoop == /\ pc[2] = "MMeLoop"
            /\ UNCHANGED << mp_state, assoc, buf4, buf5, msg_, v_, v, msg >>
 
 MMe_Resp == /\ pc[2] = "MMe_Resp"
-            /\ v' = (CHOOSE x \in VibVals: TRUE)
+            /\ \E x \in VibVals:
+                 v' = x
             /\ Radio' = Append(Radio, [tipo |-> 4, origen |-> MMe,
                                        payload |-> [id_mp |-> ID_MP, id_mme |-> MMe, vib |-> v']])
             /\ pc' = [pc EXCEPT ![2] = "MMeLoop"]
@@ -175,7 +183,7 @@ MMoLoop == /\ pc[3] = "MMoLoop"
                                        ELSE /\ TRUE
                                             /\ buf5' = buf5
                                  /\ buf4' = buf4
-                      /\ IF buf4'.id_mp = MP /\ buf5'.id_mp = MP /\ buf4'.vib = buf5'.vib
+                      /\ IF buf4'.id_mp = ID_MP /\ buf5'.id_mp = ID_MP /\ buf4'.vib = buf5'.vib
                             THEN /\ pc' = [pc EXCEPT ![3] = "MMo_Confirm"]
                             ELSE /\ pc' = [pc EXCEPT ![3] = "MMoLoop"]
                  ELSE /\ pc' = [pc EXCEPT ![3] = "MMoLoop"]
@@ -184,7 +192,7 @@ MMoLoop == /\ pc[3] = "MMoLoop"
 
 MMo_Confirm == /\ pc[3] = "MMo_Confirm"
                /\ assoc' = MMe
-               /\ Radio' = Append(Radio, [tipo |-> 6, origen |-> MMo, payload |-> [id_mp |-> MP]])
+               /\ Radio' = Append(Radio, [tipo |-> 6, origen |-> MMo, payload |-> [id_mp |-> ID_MP]])
                /\ buf4' = [id_mp |-> 0, vib |-> 0]
                /\ buf5' = [id_mp |-> 0, vib |-> 0]
                /\ pc' = [pc EXCEPT ![3] = "MMoLoop"]
@@ -199,8 +207,7 @@ Spec == Init /\ [][Next]_vars
 \* END TRANSLATION
 ====
 
-
-
+----
 (***************************************************************************)
 (* Safety (invariantes)                                                    *)
 (***************************************************************************)
