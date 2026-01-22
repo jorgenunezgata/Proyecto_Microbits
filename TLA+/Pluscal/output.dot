@@ -4,20 +4,3 @@ edge [colorscheme="paired12"]
 nodesep=0.35;
 subgraph cluster_graph {
 color="white";
-8651113313797437494 [label="/\\ msgType = \"none\"\n/\\ mmoState = \"esperando\"\n/\\ msgMp = \"ninguno\"\n/\\ mpState = \"desasociado\"",style = filled]
-8651113313797437494 -> 1849849202404339021 [label="SendDesasociado",color="2",fontcolor="2"];
-1849849202404339021 [label="/\\ msgType = \"DESASOCIADO\"\n/\\ mmoState = \"esperando\"\n/\\ msgMp = \"MP\"\n/\\ mpState = \"desasociado\"",tooltip="/\\ msgType = \"DESASOCIADO\"\n/\\ mmoState = \"esperando\"\n/\\ msgMp = \"MP\"\n/\\ mpState = \"desasociado\""];
-1849849202404339021 -> -851923128829953824 [label="ResponderMostrador",color="3",fontcolor="3"];
--851923128829953824 [label="/\\ msgType = \"MP_PEDIDO\"\n/\\ mmoState = \"hecho\"\n/\\ msgMp = \"MP\"\n/\\ mpState = \"desasociado\"",tooltip="/\\ msgType = \"MP_PEDIDO\"\n/\\ mmoState = \"hecho\"\n/\\ msgMp = \"MP\"\n/\\ mpState = \"desasociado\""];
--851923128829953824 -> 6053900366760327008 [label="AsociarMP",color="4",fontcolor="4"];
-6053900366760327008 [label="/\\ msgType = \"MP_PEDIDO\"\n/\\ mmoState = \"hecho\"\n/\\ msgMp = \"MP\"\n/\\ mpState = \"asociado\"",tooltip="/\\ msgType = \"MP_PEDIDO\"\n/\\ mmoState = \"hecho\"\n/\\ msgMp = \"MP\"\n/\\ mpState = \"asociado\""];
-{rank = same; 8651113313797437494;}
-{rank = same; 1849849202404339021;}
-{rank = same; -851923128829953824;}
-}
-subgraph cluster_legend {graph[style=bold];label = "Next State Actions" style="solid"
-node [ labeljust="l",colorscheme="paired12",style=filled,shape=record ]
-AsociarMP [label="AsociarMP",fillcolor=4]
-SendDesasociado [label="SendDesasociado",fillcolor=2]
-ResponderMostrador [label="ResponderMostrador",fillcolor=3]
-}}
